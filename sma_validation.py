@@ -147,6 +147,85 @@ for fast,slow in [(18,150),(15,150),(20,150)]:
                     pm,_,_ = run_engine(entry,exit_,strength,0.0,a,b)
                     rows.append({"strategy":f"SMA {fast}/{slow} [{label}]","one_way_cost_pct":0.0,**pm})
 
+
+# ---------------- WALK-FORWARD OUT-OF-SAMPLE VALIDATION ----------------
+# Parameter grid mirrors the previously tested 72 SMA combinations.
+# Parameters are selected only on each training window and evaluated on
+# the immediately following untouched test window.
+fast_list = [8, 10, 12, 15, 18, 20, 22, 25]
+slow_list = [100, 125, 135, 145, 150, 155, 165, 175, 200]
+grid = [(f, s) for f in fast_list for s in slow_list if f < s]
+assert len(grid) == 72, f"Expected 72 SMA combinations, got {len(grid)}"
+
+walk_rows = []
+folds = [
+    ("Train 2010-2015 / Test 2016-2020", "2016-01-01", "2021-01-01"),
+    ("Train 2010-2020 / Test 2021-2026", "2021-01-01", END),
+]
+
+signal_cache = {}
+for fast, slow in grid:
+    signal_cache[(fast, slow)] = make_signal(fast, slow)
+
+fixed_signal = signal_cache[(18, 150)]
+
+for fold_name, test_start, test_end in folds:
+    test_a = int(dates.searchsorted(pd.Timestamp(test_start)))
+    test_b = int(dates.searchsorted(pd.Timestamp(test_end), side="right"))
+    if test_b - test_a < 100:
+        continue
+
+    # Training window ends immediately before the test window.
+    train_a = 0
+    train_b = test_a
+    candidates = []
+    for (fast, slow), (entry, exit_, strength) in signal_cache.items():
+        train_metrics, _, _ = run_engine(entry, exit_, strength, 0.0, train_a, train_b)
+        candidates.append({
+            "fast": fast, "slow": slow,
+            "train_cagr_pct": train_metrics["cagr_pct"],
+            "train_max_drawdown_pct": train_metrics["max_drawdown_pct"],
+            "train_sharpe": train_metrics["sharpe"],
+            "entry": entry, "exit": exit_, "strength": strength
+        })
+
+    # Select strictly on training CAGR; test data is not used for selection.
+    best = max(candidates, key=lambda x: x["train_cagr_pct"])
+    test_metrics, _, _ = run_engine(
+        best["entry"], best["exit"], best["strength"], 0.0, test_a, test_b
+    )
+    walk_rows.append({
+        "fold": fold_name,
+        "model": "Train-selected 72-grid winner",
+        "selected_sma": f'{best["fast"]}/{best["slow"]}',
+        "train_cagr_pct": best["train_cagr_pct"],
+        "train_max_drawdown_pct": best["train_max_drawdown_pct"],
+        "train_sharpe": best["train_sharpe"],
+        **{f"test_{k}": v for k, v in test_metrics.items()}
+    })
+
+    fixed_metrics, _, _ = run_engine(
+        fixed_signal[0], fixed_signal[1], fixed_signal[2], 0.0, test_a, test_b
+    )
+    fixed_train, _, _ = run_engine(
+        fixed_signal[0], fixed_signal[1], fixed_signal[2], 0.0, train_a, train_b
+    )
+    walk_rows.append({
+        "fold": fold_name,
+        "model": "Fixed SMA 18/150",
+        "selected_sma": "18/150",
+        "train_cagr_pct": fixed_train["cagr_pct"],
+        "train_max_drawdown_pct": fixed_train["max_drawdown_pct"],
+        "train_sharpe": fixed_train["sharpe"],
+        **{f"test_{k}": v for k, v in fixed_metrics.items()}
+    })
+
+walkforward = pd.DataFrame(walk_rows)
+walkforward.to_csv("sma_walkforward_results.csv", index=False)
+print("\\n=== WALK-FORWARD OUT-OF-SAMPLE RESULTS ===")
+print(walkforward.to_string(index=False))
+print("\\nWalk-forward CSV written: sma_walkforward_results.csv")
+
 results = pd.DataFrame(rows)
 results.to_csv("sma_validation_results.csv",index=False)
 print("\n=== VALIDATION RESULTS ===")
