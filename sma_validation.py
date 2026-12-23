@@ -1115,3 +1115,128 @@ hybrid_wf_df=pd.DataFrame(hybrid_wf_rows)
 hybrid_wf_df.to_csv("hybrid_vwma18_sma150_bollinger_subperiods.csv",index=False)
 print("\\n=== HYBRID VWMA18/SMA150: FIXED-PARAMETER SUBPERIODS ===")
 print(hybrid_wf_df.to_string(index=False))
+
+# ---------------- BROAD HYBRID PARAMETER ROBUSTNESS RESEARCH ----------------
+# Broad, predeclared parameter scan for daily SMA/VWMA crossovers.
+# Uses the existing shared-portfolio engine, next-open fills, and 0.15% one-way costs.
+# The two chronological test windows are not used for model selection.
+fast_grid = list(range(8, 31, 2))       # 8,10,...,30
+slow_grid = list(range(90, 221, 10))    # 90,100,...,220
+kind_grid = ["SMA", "VWMA"]
+broad_grid = [(fk, fn, sk, sn)
+              for fk in kind_grid for sk in kind_grid
+              for fn in fast_grid for sn in slow_grid if fn < sn]
+print(f"\\nBROAD GRID: {len(broad_grid)} parameter combinations", flush=True)
+
+def robust_score(metrics):
+    # Risk-adjusted training score; no test-period values enter this formula.
+    # Sharpe rewards consistency, CAGR rewards growth, drawdown is penalized.
+    return (float(metrics["sharpe"])
+            + float(metrics["cagr_pct"])/30.0
+            - abs(float(metrics["max_drawdown_pct"]))/40.0)
+
+broad_signals = {}
+broad_rows = []
+for idx, (fk, fn, sk, sn) in enumerate(broad_grid, 1):
+    fast_line = get_ma(fk, fn)
+    slow_line = get_ma(sk, sn)
+    ent = ((fast_line > slow_line) & (fast_line.shift(1) <= slow_line.shift(1))).fillna(False).to_numpy(bool)
+    ex = ((fast_line < slow_line) & (fast_line.shift(1) >= slow_line.shift(1))).fillna(False).to_numpy(bool)
+    strength_arr = ((fast_line-slow_line)/C).replace([np.inf,-np.inf],np.nan).fillna(-999).to_numpy(float)
+    label = f"{fk}{fn}/{sk}{sn}"
+    broad_signals[(fk,fn,sk,sn)] = (ent,ex,strength_arr)
+    met, _, trades = run_engine(ent, ex, strength_arr, 0.0015)
+    closed = [z for z in trades if z.get("status") == "closed"]
+    broad_rows.append({
+        "model":label,"fast_type":fk,"fast_period":fn,"slow_type":sk,"slow_period":sn,
+        "one_way_cost_pct":0.15,"robust_score":robust_score(met),
+        "closed_trades":len(closed),**met
+    })
+    if idx % 100 == 0:
+        print(f"BROAD GRID PROGRESS: {idx}/{len(broad_grid)}", flush=True)
+
+broad_df = pd.DataFrame(broad_rows).sort_values(
+    ["robust_score","sharpe","cagr_pct"], ascending=False
+)
+broad_df.to_csv("broad_crossover_parameter_grid.csv", index=False)
+print("\\n=== BROAD GRID TOP 25 (RISK-ADJUSTED SCORE) ===")
+print(broad_df.head(25).to_string(index=False))
+
+# Cost stress test only on the ten highest robust-score candidates and the fixed hybrid.
+stress_rows = []
+stress_candidates = []
+for _, row in broad_df.head(10).iterrows():
+    key = (row["fast_type"],int(row["fast_period"]),row["slow_type"],int(row["slow_period"]))
+    stress_candidates.append((row["model"],broad_signals[key]))
+hybrid_key = ("VWMA",18,"SMA",150)
+if hybrid_key in broad_signals:
+    stress_candidates.append(("VWMA18/SMA150 fixed baseline",broad_signals[hybrid_key]))
+for label, (ent, ex, strength_arr) in stress_candidates:
+    for cost in [0.0015,0.0030,0.0050]:
+        met,_,_ = run_engine(ent,ex,strength_arr,cost)
+        stress_rows.append({"model":label,"one_way_cost_pct":cost*100,**met})
+stress_df = pd.DataFrame(stress_rows)
+stress_df.to_csv("broad_crossover_cost_stress.csv",index=False)
+print("\\n=== BROAD GRID COST STRESS ===")
+print(stress_df.to_string(index=False))
+
+# Chronological walk-forward. Training candidates ranked only by the robust score.
+# Test runs begin flat with the same starting capital; indicator values retain
+# their pre-test warm-up history, while no test-period outcome affects selection.
+wf_broad_rows = []
+wf_splits = [
+    ("Train 2010-2015 / Test 2016-2020","2016-01-01","2021-01-01"),
+    ("Train 2010-2020 / Test 2021-2026","2021-01-01",END),
+]
+fixed_hybrid = broad_signals[hybrid_key]
+for fold_name, test_start, test_end in wf_splits:
+    test_a = int(dates.searchsorted(pd.Timestamp(test_start)))
+    test_b = int(dates.searchsorted(pd.Timestamp(test_end),side="right"))
+    train_b = test_a
+    train_rank = []
+    for key, (ent,ex,strength_arr) in broad_signals.items():
+        tm,_,_ = run_engine(ent,ex,strength_arr,0.0015,0,train_b)
+        train_rank.append((robust_score(tm),key,tm))
+    train_rank.sort(key=lambda z:z[0],reverse=True)
+    selected = train_rank[0]
+    # Also report the best broad-grid candidate's training rank and the fixed hybrid anchor.
+    for model_label, key, train_met in [
+        ("Training-selected broad-grid winner",selected[1],selected[2]),
+        ("Fixed VWMA18/SMA150 baseline",hybrid_key,
+         next(z[2] for z in train_rank if z[1] == hybrid_key))
+    ]:
+        ent,ex,strength_arr = broad_signals[key]
+        test_met,_,test_trades = run_engine(ent,ex,strength_arr,0.0015,test_a,test_b)
+        fk,fn,sk,sn = key
+        wf_broad_rows.append({
+            "fold":fold_name,"model":model_label,
+            "selected_parameters":f"{fk}{fn}/{sk}{sn}",
+            "train_robust_score":robust_score(train_met),
+            "train_cagr_pct":train_met["cagr_pct"],
+            "train_max_drawdown_pct":train_met["max_drawdown_pct"],
+            "train_sharpe":train_met["sharpe"],
+            "test_one_way_cost_pct":0.15,
+            **{f"test_{k}":v for k,v in test_met.items()}
+        })
+    print(f"WALK-FORWARD COMPLETE: {fold_name} | selected={selected[1]}",flush=True)
+
+wf_broad_df = pd.DataFrame(wf_broad_rows)
+wf_broad_df.to_csv("broad_crossover_walkforward.csv",index=False)
+print("\\n=== BROAD GRID WALK-FORWARD RESULTS ===")
+print(wf_broad_df.to_string(index=False))
+
+# Nearby parameter plateau: count adjacent tested models that retain a reasonable
+# fraction of the top model's score. This helps identify isolated parameter peaks.
+top = broad_df.iloc[0]
+top_score = float(top["robust_score"])
+plateau_rows = []
+for _, row in broad_df.iterrows():
+    same_types = row["fast_type"] == top["fast_type"] and row["slow_type"] == top["slow_type"]
+    near = same_types and abs(int(row["fast_period"])-int(top["fast_period"])) <= 4 and abs(int(row["slow_period"])-int(top["slow_period"])) <= 20
+    if near:
+        plateau_rows.append(row.to_dict())
+plateau_df = pd.DataFrame(plateau_rows).sort_values("robust_score",ascending=False)
+plateau_df.to_csv("broad_crossover_top_neighborhood.csv",index=False)
+print(f"\\nTOP MODEL: {top['model']} | score={top_score:.4f} | same-type nearby models={len(plateau_df)}")
+print(plateau_df.head(30).to_string(index=False))
+
