@@ -785,6 +785,47 @@ print(sma_exit_df.to_string(index=False))
 print("\\nCSV written: sma_18_150_exit_comparison.csv and sma_18_150_exit_trades.csv")
 
 
+
+
+# ---------------- SMA18/150 BOLLINGER EXIT RESEARCH ----------------
+# Keep SMA18/150 entry fixed. Compare distinct Bollinger-based exit signals.
+# All close/high signals are confirmed at t-1 and filled at t open.
+bb_mid_exit=C.rolling(20,min_periods=20).mean()
+bb_std_exit=C.rolling(20,min_periods=20).std(ddof=0)
+bb_upper_exit=bb_mid_exit+2.0*bb_std_exit
+bb_lower_exit=bb_mid_exit-2.0*bb_std_exit
+bb_upper_touch=(H>=bb_upper_exit).fillna(False).to_numpy(bool)
+bb_upper_crossdown=((C<bb_upper_exit)&(C.shift(1)>=bb_upper_exit.shift(1))).fillna(False).to_numpy(bool)
+bb_mid_crossdown=((C<bb_mid_exit)&(C.shift(1)>=bb_mid_exit.shift(1))).fillna(False).to_numpy(bool)
+bb_lower_crossdown=((C<bb_lower_exit)&(C.shift(1)>=bb_lower_exit.shift(1))).fillna(False).to_numpy(bool)
+bb_exit_rules={
+    "BB upper band touched (next open exit)":bb_upper_touch,
+    "Close crosses below BB upper (20,2)":bb_upper_crossdown,
+    "Close crosses below BB middle (20,2)":bb_mid_crossdown,
+    "Close crosses below BB lower (20,2)":bb_lower_crossdown,
+}
+bb_exit_rows=[]; bb_exit_trades=[]
+for bb_name,bb_signal in bb_exit_rules.items():
+    met,nav,trades=run_engine(sma_e,bb_signal,sma_strength,0.0015)
+    closed=[x for x in trades if x.get("status")=="closed"]
+    dur=[x["sessions"] for x in closed]
+    ret=[x["return_pct"] for x in closed]
+    met.update({
+        "closed_trades":len(closed),
+        "avg_closed_holding_sessions":float(np.mean(dur)) if dur else np.nan,
+        "median_closed_holding_sessions":float(np.median(dur)) if dur else np.nan,
+        "max_closed_holding_sessions":int(max(dur)) if dur else np.nan,
+        "closed_win_rate_pct":float(np.mean(np.array(ret)>0)*100) if ret else np.nan
+    })
+    bb_exit_rows.append({"exit_rule":bb_name,"one_way_cost_pct":0.15,**met})
+    for trade in trades: bb_exit_trades.append({"exit_rule":bb_name,**trade})
+bb_exit_df=pd.DataFrame(bb_exit_rows).sort_values(["sharpe","cagr_pct"],ascending=False)
+bb_exit_df.to_csv("sma_18_150_bollinger_exit_results.csv",index=False)
+pd.DataFrame(bb_exit_trades).to_csv("sma_18_150_bollinger_exit_trades.csv",index=False)
+print("\\n=== SMA18/150 BOLLINGER EXIT RESEARCH ===")
+print(bb_exit_df.to_string(index=False))
+print("\\nCSV written: sma_18_150_bollinger_exit_results.csv and sma_18_150_bollinger_exit_trades.csv")
+
 # ---------------- POSITION-AWARE ATR TRAILING STOP ----------------
 # Fixed SMA18/150 entry. Stops are calculated only from information available
 # at the prior close, then checked against today's open/low (no look-ahead).
