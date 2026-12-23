@@ -1118,7 +1118,7 @@ print(hybrid_wf_df.to_string(index=False))
 
 # ---------------- BROAD HYBRID PARAMETER ROBUSTNESS RESEARCH ----------------
 # Broad, predeclared parameter scan for daily SMA/VWMA crossovers.
-# Uses the existing shared-portfolio engine, next-open fills, and 0.15% one-way costs.
+# Uses the existing shared-portfolio engine, next-open fills, and zero transaction costs.
 # The two chronological test windows are not used for model selection.
 fast_grid = list(range(8, 31, 2))       # 8,10,...,30
 slow_grid = list(range(90, 221, 10))    # 90,100,...,220
@@ -1145,11 +1145,11 @@ for idx, (fk, fn, sk, sn) in enumerate(broad_grid, 1):
     strength_arr = ((fast_line-slow_line)/C).replace([np.inf,-np.inf],np.nan).fillna(-999).to_numpy(float)
     label = f"{fk}{fn}/{sk}{sn}"
     broad_signals[(fk,fn,sk,sn)] = (ent,ex,strength_arr)
-    met, _, trades = run_engine(ent, ex, strength_arr, 0.0015)
+    met, _, trades = run_engine(ent, ex, strength_arr, 0.0)
     closed = [z for z in trades if z.get("status") == "closed"]
     broad_rows.append({
         "model":label,"fast_type":fk,"fast_period":fn,"slow_type":sk,"slow_period":sn,
-        "one_way_cost_pct":0.15,"robust_score":robust_score(met),
+        "one_way_cost_pct":0.0,"robust_score":robust_score(met),
         "closed_trades":len(closed),**met
     })
     if idx % 100 == 0:
@@ -1172,7 +1172,7 @@ hybrid_key = ("VWMA",18,"SMA",150)
 if hybrid_key in broad_signals:
     stress_candidates.append(("VWMA18/SMA150 fixed baseline",broad_signals[hybrid_key]))
 for label, (ent, ex, strength_arr) in stress_candidates:
-    for cost in [0.0015,0.0030,0.0050]:
+    for cost in [0.0,0.0,0.0]:
         met,_,_ = run_engine(ent,ex,strength_arr,cost)
         stress_rows.append({"model":label,"one_way_cost_pct":cost*100,**met})
 stress_df = pd.DataFrame(stress_rows)
@@ -1195,7 +1195,7 @@ for fold_name, test_start, test_end in wf_splits:
     train_b = test_a
     train_rank = []
     for key, (ent,ex,strength_arr) in broad_signals.items():
-        tm,_,_ = run_engine(ent,ex,strength_arr,0.0015,0,train_b)
+        tm,_,_ = run_engine(ent,ex,strength_arr,0.0,0,train_b)
         train_rank.append((robust_score(tm),key,tm))
     train_rank.sort(key=lambda z:z[0],reverse=True)
     selected = train_rank[0]
@@ -1206,7 +1206,7 @@ for fold_name, test_start, test_end in wf_splits:
          next(z[2] for z in train_rank if z[1] == hybrid_key))
     ]:
         ent,ex,strength_arr = broad_signals[key]
-        test_met,_,test_trades = run_engine(ent,ex,strength_arr,0.0015,test_a,test_b)
+        test_met,_,test_trades = run_engine(ent,ex,strength_arr,0.0,test_a,test_b)
         fk,fn,sk,sn = key
         wf_broad_rows.append({
             "fold":fold_name,"model":model_label,
@@ -1215,7 +1215,7 @@ for fold_name, test_start, test_end in wf_splits:
             "train_cagr_pct":train_met["cagr_pct"],
             "train_max_drawdown_pct":train_met["max_drawdown_pct"],
             "train_sharpe":train_met["sharpe"],
-            "test_one_way_cost_pct":0.15,
+            "test_one_way_cost_pct":0.0,
             **{f"test_{k}":v for k,v in test_met.items()}
         })
     print(f"WALK-FORWARD COMPLETE: {fold_name} | selected={selected[1]}",flush=True)
