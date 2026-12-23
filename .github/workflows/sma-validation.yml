@@ -46,4 +46,6 @@ jobs:
             sma_18_150_atr_trailing_results.csv
             sma_18_150_atr_trailing_trades.csv
             sma_18_150_atr_trailing_subperiods.csv
+            sma_18_150_bollinger_exit_results.csv
+            sma_18_150_bollinger_exit_trades.csv
           if-no-files-found: error
