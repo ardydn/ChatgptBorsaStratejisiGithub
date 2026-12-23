@@ -1240,3 +1240,154 @@ plateau_df.to_csv("broad_crossover_top_neighborhood.csv",index=False)
 print(f"\\nTOP MODEL: {top['model']} | score={top_score:.4f} | same-type nearby models={len(plateau_df)}")
 print(plateau_df.head(30).to_string(index=False))
 
+
+
+# ---------------- PER-STOCK ROBUSTNESS: TOP CANDIDATES VS HYBRID BASELINE ----------------
+# All results in this section are strictly zero-cost (commission/spread/slippage = 0).
+# Each stock is tested independently with 100% capital to isolate signal quality;
+# this is a diagnostic, not the shared 3-slot portfolio return.
+diagnostic_models = {
+    "SMA18/SMA140": ("SMA",18,"SMA",140),
+    "VWMA18/SMA150": ("VWMA",18,"SMA",150),
+    "SMA18/SMA150": ("SMA",18,"SMA",150),
+}
+diagnostic_periods = [
+    ("2010-2015","2010-01-01","2016-01-01"),
+    ("2016-2020","2016-01-01","2021-01-01"),
+    ("2021-2026","2021-01-01",END),
+    ("FULL","2010-01-01",END),
+]
+
+def run_single_stock(entry_vec, exit_vec, j, start_i, end_i):
+    cash = float(INITIAL)
+    qty = 0.0
+    buy_price = np.nan
+    buy_i = None
+    nav_values = []
+    trade_list = []
+    for t in range(start_i, end_i):
+        if t > start_i and qty > 0 and bool(exit_vec[t-1]):
+            op = O_np[t,j]
+            if np.isfinite(op) and op > 0:
+                cash = qty * op
+                trade_list.append({
+                    "symbol":SYMBOLS[j],
+                    "buy_date":str(dates[buy_i].date()),
+                    "sell_date":str(dates[t].date()),
+                    "return_pct":(op/buy_price-1)*100,
+                    "sessions":t-buy_i,
+                    "status":"closed"
+                })
+                qty = 0.0
+                buy_price = np.nan
+                buy_i = None
+        if t > start_i and qty == 0 and bool(entry_vec[t-1]):
+            op = O_np[t,j]
+            if np.isfinite(op) and op > 0:
+                buy_price = op
+                qty = cash/op
+                cash = 0.0
+                buy_i = t
+        close = C_np[t,j]
+        equity = cash + (qty*close if np.isfinite(close) and close > 0 else 0.0)
+        nav_values.append(equity)
+    if qty > 0:
+        close = C_np[end_i-1,j]
+        if np.isfinite(close) and close > 0:
+            trade_list.append({
+                "symbol":SYMBOLS[j],
+                "buy_date":str(dates[buy_i].date()),
+                "sell_date":str(dates[end_i-1].date()),
+                "return_pct":(close/buy_price-1)*100,
+                "sessions":end_i-1-buy_i,
+                "status":"open_marked_to_close"
+            })
+    nav_series = pd.Series(nav_values,index=dates[start_i:end_i],dtype=float)
+    daily_returns = nav_series.pct_change().dropna()
+    years = max((nav_series.index[-1]-nav_series.index[0]).days/365.25,1/365.25)
+    closed = [x for x in trade_list if x["status"]=="closed"]
+    rets = [x["return_pct"] for x in closed]
+    durations = [x["sessions"] for x in closed]
+    metrics = {
+        "final_capital":float(nav_series.iloc[-1]),
+        "cagr_pct":float(((nav_series.iloc[-1]/INITIAL)**(1/years)-1)*100),
+        "max_drawdown_pct":float((nav_series/nav_series.cummax()-1).min()*100),
+        "sharpe":float(daily_returns.mean()/daily_returns.std()*np.sqrt(252))
+            if len(daily_returns)>1 and daily_returns.std()>0 else np.nan,
+        "closed_trades":len(closed),
+        "closed_win_rate_pct":float(np.mean(np.asarray(rets)>0)*100) if rets else np.nan,
+        "avg_trade_return_pct":float(np.mean(rets)) if rets else np.nan,
+        "median_trade_return_pct":float(np.median(rets)) if rets else np.nan,
+        "avg_holding_sessions":float(np.mean(durations)) if durations else np.nan,
+        "exposure_pct":float((nav_series != INITIAL).mean()*100)
+    }
+    return metrics, trade_list
+
+per_stock_rows = []
+per_stock_trade_rows = []
+for model_name, (fk,fn,sk,sn) in diagnostic_models.items():
+    fast_line = get_ma(fk,fn)
+    slow_line = get_ma(sk,sn)
+    ent = ((fast_line>slow_line)&(fast_line.shift(1)<=slow_line.shift(1))).fillna(False).to_numpy(bool)
+    ex = ((fast_line<slow_line)&(fast_line.shift(1)>=slow_line.shift(1))).fillna(False).to_numpy(bool)
+    for period_name, period_start, period_end in diagnostic_periods:
+        a = int(dates.searchsorted(pd.Timestamp(period_start)))
+        b = int(dates.searchsorted(pd.Timestamp(period_end),side="left" if period_end==END else "left"))
+        if period_end == END:
+            b = int(dates.searchsorted(pd.Timestamp(period_end),side="right"))
+        if b-a < 3:
+            continue
+        for j,symbol in enumerate(SYMBOLS):
+            met, trs = run_single_stock(ent[:,j],ex[:,j],j,a,b)
+            per_stock_rows.append({
+                "model":model_name,"period":period_name,"symbol":symbol,
+                "one_way_cost_pct":0.0,**met
+            })
+            for trd in trs:
+                per_stock_trade_rows.append({"model":model_name,"period":period_name,**trd})
+
+per_stock_df = pd.DataFrame(per_stock_rows)
+per_stock_df.to_csv("crossover_per_stock_diagnostics.csv",index=False)
+pd.DataFrame(per_stock_trade_rows).to_csv("crossover_per_stock_trades.csv",index=False)
+print("\\n=== PER-STOCK INDEPENDENT RESULTS (ZERO COST) ===")
+print(per_stock_df[per_stock_df["period"]=="FULL"].sort_values(
+    ["model","cagr_pct"],ascending=[True,False]).to_string(index=False))
+print("\\n=== PER-STOCK PERIOD RESULTS (ZERO COST) ===")
+print(per_stock_df[per_stock_df["period"]!="FULL"].groupby(
+    ["model","period"]).agg(
+        median_stock_cagr=("cagr_pct","median"),
+        positive_stock_count=("cagr_pct",lambda x:int((x>0).sum())),
+        median_stock_drawdown=("max_drawdown_pct","median"),
+        median_stock_sharpe=("sharpe","median"),
+        total_closed_trades=("closed_trades","sum")
+    ).reset_index().to_string(index=False))
+
+# Shared-portfolio trade attribution for the same models; this retains the
+# actual max-3-position selection and allocation logic used in the headline test.
+shared_attribution_rows = []
+for model_name, key in [
+    ("SMA18/SMA140",("SMA",18,"SMA",140)),
+    ("VWMA18/SMA150",("VWMA",18,"SMA",150)),
+    ("SMA18/SMA150",("SMA",18,"SMA",150)),
+]:
+    ent,ex,strength_arr = broad_signals[key]
+    _,_,trs = run_engine(ent,ex,strength_arr,0.0)
+    td = pd.DataFrame(trs)
+    if td.empty:
+        continue
+    for symbol, group in td.groupby("symbol"):
+        closed = group[group["status"]=="closed"]
+        shared_attribution_rows.append({
+            "model":model_name,"symbol":symbol,
+            "trades_including_open":len(group),
+            "closed_trades":len(closed),
+            "closed_win_rate_pct":float((closed["return_pct"]>0).mean()*100) if len(closed) else np.nan,
+            "avg_closed_trade_return_pct":float(closed["return_pct"].mean()) if len(closed) else np.nan,
+            "median_closed_trade_return_pct":float(closed["return_pct"].median()) if len(closed) else np.nan,
+            "avg_holding_sessions":float(closed["sessions"].mean()) if len(closed) else np.nan,
+            "total_closed_return_compounded_pct":float(((1+closed["return_pct"]/100).prod()-1)*100) if len(closed) else np.nan
+        })
+shared_attr_df = pd.DataFrame(shared_attribution_rows)
+shared_attr_df.to_csv("crossover_shared_portfolio_stock_attribution.csv",index=False)
+print("\\n=== SHARED PORTFOLIO STOCK ATTRIBUTION (ZERO COST) ===")
+print(shared_attr_df.to_string(index=False))
