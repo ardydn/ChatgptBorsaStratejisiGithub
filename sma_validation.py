@@ -596,6 +596,7 @@ def run_m1_m2_ablation(mode, cost=0.0015, start=0, end=None):
                         "sessions":t-p["entry_i"],"status":"closed"})
                     del positions[j]
         # Pending limit orders: same cancellation/fill priority for all variants.
+        fills=[]
         for j in list(pending):
             q=pending[j]; q["age"] += 1
             if H_np[t,j]>=q["target"]:
@@ -606,24 +607,28 @@ def run_m1_m2_ablation(mode, cost=0.0015, start=0, end=None):
             if O_np[t,j]<=q["limit"]: px=O_np[t,j]
             elif L_np[t,j]<=q["limit"]: px=q["limit"]
             if px is not None:
-                if j not in positions and len(positions)<MAX_POS:
-                    equity=cash+sum(x["qty"]*C_np[t,k] for k,x in positions.items()
-                                    if np.isfinite(C_np[t,k]))
-                    alloc=min(cash,equity/MAX_POS)
-                    if alloc>0:
-                        qty=alloc*(1-cost)/px
-                        cash-=alloc
-                        positions[j]={"qty":qty,"buy":px,"entry_i":t,"target":q["target"]}
+                fills.append((j,px,q))
                 del pending[j]
             elif q["age"]>=3:
                 del pending[j]
+        # Match the original engine: when several orders fill together,
+        # allocate scarce slots by M1 signal strength, not ticker order.
+        for j,px,q in sorted(fills,key=lambda x:x[2]["strength"],reverse=True):
+            if j in positions or len(positions)>=MAX_POS: continue
+            equity=cash+sum(x["qty"]*C_np[t,k] for k,x in positions.items()
+                            if np.isfinite(C_np[t,k]))
+            alloc=min(cash,equity/MAX_POS)
+            if alloc>0:
+                qty=alloc*(1-cost)/px
+                cash-=alloc
+                positions[j]={"qty":qty,"buy":px,"entry_i":t,"target":q["target"]}
         # New signals/orders at today's close. All variants use completed bars.
         for j in range(N):
             if j in positions or j in pending: continue
             if mode=="M1_ONLY":
                 if ORIG_M1[t,j]:
                     m1_count+=1; order_count+=1
-                    pending[j]={"limit":C_np[t,j],"target":ORIG_TARGET[t,j],"age":0}
+                    pending[j]={"limit":C_np[t,j],"target":ORIG_TARGET[t,j],"age":0,"strength":ORIG_STRENGTH[t,j]}
                 continue
             if t<=start or not ORIG_M1[t-1,j]: continue
             m1_count+=1; m2_seen+=1
@@ -642,7 +647,7 @@ def run_m1_m2_ablation(mode, cost=0.0015, start=0, end=None):
             else: raise ValueError("Unknown ablation mode: "+mode)
             if accepted:
                 m2_pass+=1; order_count+=1
-                pending[j]={"limit":C_np[t,j],"target":ORIG_TARGET[t-1,j],"age":0}
+                pending[j]={"limit":C_np[t,j],"target":ORIG_TARGET[t-1,j],"age":0,"strength":ORIG_STRENGTH[t-1,j]}
         equity=cash
         for j,p in positions.items():
             px=C_np[t,j]
