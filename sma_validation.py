@@ -702,3 +702,32 @@ pd.DataFrame(ablation_trades).to_csv("m1_m2_ablation_trades.csv",index=False)
 print("\\n=== M1/M2 ABLATION (0.15% ONE-WAY COST) ===")
 print(ablation_df.to_string(index=False))
 print("\\nCSV written: m1_m2_ablation_results.csv and m1_m2_ablation_trades.csv")
+
+
+# ---------------- M1/M2 ROBUSTNESS BY CHRONOLOGICAL SUBPERIOD ----------------
+# No parameter tuning: compare the two primary variants in fixed time slices.
+m1m2_period_rows=[]
+for period_name,lo,hi in [
+    ("2010-2015","2010-01-01","2016-01-01"),
+    ("2016-2020","2016-01-01","2021-01-01"),
+    ("2021-2026","2021-01-01",END)
+]:
+    a=int(dates.searchsorted(pd.Timestamp(lo)))
+    b=int(dates.searchsorted(pd.Timestamp(hi),side="left"))
+    for label,mode in [
+        ("M1 only (no M2 wait)","M1_ONLY"),
+        ("Original M1 + M2","M1_M2_BASE")
+    ]:
+        met,_,_=run_m1_m2_ablation(mode,0.0015,a,b)
+        m1m2_period_rows.append({"period":period_name,"strategy":label,**met})
+    # Common benchmark on identical dates, cost, and portfolio capacity.
+    sm,_,st=run_engine(sma_e,sma_x,sma_strength,0.0015,a,b)
+    sm["closed_trades"]=sum(x.get("status")=="closed" for x in st)
+    m1m2_period_rows.append({"period":period_name,"strategy":"SMA 18/150",**sm})
+    bm,_=run_buyhold_portfolio(0.0015,a,b)
+    m1m2_period_rows.append({"period":period_name,"strategy":"Equal-weight buy&hold",**bm})
+m1m2_period_df=pd.DataFrame(m1m2_period_rows)
+m1m2_period_df.to_csv("m1_m2_subperiod_results.csv",index=False)
+print("\\n=== M1/M2 FIXED SUBPERIOD ROBUSTNESS ===")
+print(m1m2_period_df.to_string(index=False))
+print("\\nCSV written: m1_m2_subperiod_results.csv")
