@@ -231,3 +231,90 @@ results.to_csv("sma_validation_results.csv",index=False)
 print("\n=== VALIDATION RESULTS ===")
 print(results.to_string(index=False))
 print("\nCSV written: sma_validation_results.csv")
+
+
+# ---------------- ATR-BASED POSITION SIZING EXPERIMENT ----------------
+# Hypothesis: inverse-volatility sizing may reduce concentration/drawdown
+# without changing SMA 18/150 entry/exit signals or max position count.
+H = matrix("high")
+L = matrix("low")
+prev_c = C.shift(1)
+tr = pd.DataFrame(
+    np.maximum.reduce([
+        (H-L).to_numpy(float),
+        (H-prev_c).abs().to_numpy(float),
+        (L-prev_c).abs().to_numpy(float)
+    ]),
+    index=dates, columns=SYMBOLS
+)
+atr_pct = (tr.rolling(20, min_periods=20).mean() / C).replace([np.inf,-np.inf],np.nan)
+
+def run_atr_sized(entry, exit_, strength, cost=0.0015, start=0, end=None):
+    if end is None: end=T
+    cash=INITIAL
+    positions={}
+    nav=[]; counts=[]; exposure=0; trades=[]
+    for t in range(start,end):
+        if t>start:
+            for j in list(positions):
+                p=positions[j]
+                p["pending"] = p["pending"] or bool(exit_[t-1,j])
+                op=O_np[t,j]
+                if p["pending"] and np.isfinite(op) and op>0:
+                    cash += p["qty"]*op*(1-cost)
+                    trades.append((op/p["buy"]-1)*100)
+                    del positions[j]
+            equity_open=cash
+            for j,p in positions.items():
+                op=O_np[t,j]
+                if not np.isfinite(op) or op<=0: op=C_np[t-1,j]
+                if np.isfinite(op) and op>0: equity_open += p["qty"]*op
+            slots=MAX_POS-len(positions)
+            if slots>0:
+                candidates=[j for j in range(N) if j not in positions and entry[t-1,j] and np.isfinite(O_np[t,j]) and O_np[t,j]>0]
+                candidates.sort(key=lambda j:strength[t-1,j],reverse=True)
+                for j in candidates[:slots]:
+                    vol=atr_pct.iloc[t-1,j]
+                    all_vol=atr_pct.iloc[t-1].replace(0,np.nan).dropna()
+                    med=float(all_vol.median()) if len(all_vol) else np.nan
+                    rel=(med/float(vol)) if np.isfinite(vol) and vol>0 and np.isfinite(med) else 1.0
+                    # Conservative bounded inverse-volatility tilt: 0.5x–1.5x equal weight.
+                    tilt=float(np.clip(rel,0.5,1.5))
+                    allocation=min(cash,equity_open/MAX_POS*tilt)
+                    if allocation>0:
+                        op=O_np[t,j]
+                        qty=allocation*(1-cost)/op
+                        cash-=allocation
+                        positions[j]={"qty":qty,"buy":op,"pending":False}
+        equity=cash
+        for j,p in positions.items():
+            cl=C_np[t,j]
+            if not np.isfinite(cl) or cl<=0: cl=C_np[t-1,j] if t>0 else np.nan
+            if np.isfinite(cl) and cl>0: equity+=p["qty"]*cl
+        nav.append(equity); counts.append(len(positions))
+        if positions: exposure+=1
+    s=pd.Series(nav,index=dates[start:end],dtype=float)
+    d=s.pct_change().dropna()
+    years=max((s.index[-1]-s.index[0]).days/365.25,1/365.25)
+    dd=(s/s.cummax()-1).min()*100
+    vol=d.std()*np.sqrt(252)*100 if len(d)>1 else np.nan
+    sh=d.mean()/d.std()*np.sqrt(252) if len(d)>1 and d.std()>0 else np.nan
+    m={"final_capital":float(s.iloc[-1]),"cagr_pct":float(((s.iloc[-1]/INITIAL)**(1/years)-1)*100),
+       "max_drawdown_pct":float(dd),"sharpe":float(sh),"volatility_pct":float(vol),
+       "closed_trades":len(trades),"win_rate_pct":float(np.mean(np.array(trades)>0)*100) if trades else np.nan,
+       "exposure_pct":float(exposure/len(s)*100),"avg_positions":float(np.mean(counts))}
+    return m,s
+
+sma18_entry,sma18_exit,sma18_strength=make_signal(18,150)
+atr_rows=[]
+for label, cost in [("No cost",0.0),("0.15% one-way",0.0015)]:
+    for model in ["Equal weight baseline","ATR inverse-vol sizing"]:
+        if model=="Equal weight baseline":
+            m,_,_=run_engine(sma18_entry,sma18_exit,sma18_strength,cost)
+        else:
+            m,_=run_atr_sized(sma18_entry,sma18_exit,sma18_strength,cost)
+        atr_rows.append({"cost_case":label,"model":model,**m})
+atr_results=pd.DataFrame(atr_rows)
+atr_results.to_csv("atr_sizing_results.csv",index=False)
+print("\\n=== ATR POSITION SIZING EXPERIMENT ===")
+print(atr_results.to_string(index=False))
