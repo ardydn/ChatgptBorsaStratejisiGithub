@@ -1060,3 +1060,58 @@ trail_period_df=pd.DataFrame(trail_period_rows)
 trail_period_df.to_csv("sma_18_150_atr_trailing_subperiods.csv",index=False)
 print("\n=== ATR TRAILING CHRONOLOGICAL SUBPERIODS ===")
 print(trail_period_df.to_string(index=False))
+
+# ---------------- HYBRID VWMA18/SMA150: BOLLINGER EXIT VALIDATION ----------------
+# Fixed VWMA18/SMA150 entry; compare exits on daily data with next-open fills.
+vwma18_num=(C*vol_positive).rolling(18,min_periods=18).sum()
+vwma18_den=vol_positive.rolling(18,min_periods=18).sum()
+vwma18_hybrid=vwma18_num/vwma18_den.replace(0,np.nan)
+sma150_hybrid=C.rolling(150,min_periods=150).mean()
+hybrid_entry=((vwma18_hybrid>sma150_hybrid)&(vwma18_hybrid.shift(1)<=sma150_hybrid.shift(1))).fillna(False).to_numpy(bool)
+hybrid_paired_exit=((vwma18_hybrid<sma150_hybrid)&(vwma18_hybrid.shift(1)>=sma150_hybrid.shift(1))).fillna(False).to_numpy(bool)
+hybrid_strength=((vwma18_hybrid-sma150_hybrid)/C).replace([np.inf,-np.inf],np.nan).fillna(-999).to_numpy(float)
+hybrid_bb_mid=C.rolling(20,min_periods=20).mean()
+hybrid_bb_std=C.rolling(20,min_periods=20).std(ddof=0)
+hybrid_bb_up=hybrid_bb_mid+2.0*hybrid_bb_std
+hybrid_bb_touch=(H>=hybrid_bb_up).fillna(False).to_numpy(bool)
+hybrid_bb_rejection=((H>=hybrid_bb_up)&(C<hybrid_bb_up)).fillna(False).to_numpy(bool)
+hybrid_bb_crossdown=((C<hybrid_bb_up)&(C.shift(1)>=hybrid_bb_up.shift(1))).fillna(False).to_numpy(bool)
+hybrid_bb_mid_crossdown=((C<hybrid_bb_mid)&(C.shift(1)>=hybrid_bb_mid.shift(1))).fillna(False).to_numpy(bool)
+hybrid_exit_library={
+ "VWMA18/SMA150 crossover":hybrid_paired_exit,
+ "BB20,2 upper touch -> next open":hybrid_bb_touch,
+ "BB20,2 upper rejection -> next open":hybrid_bb_rejection,
+ "BB20,2 close crosses below upper":hybrid_bb_crossdown,
+ "BB20,2 close crosses below middle":hybrid_bb_mid_crossdown,
+}
+hybrid_bb_rows=[]; hybrid_bb_trade_rows=[]
+for exit_label,exit_array in hybrid_exit_library.items():
+ mm,nn,tt=run_engine(hybrid_entry,exit_array,hybrid_strength,0.0015)
+ closed=[z for z in tt if z.get("status")=="closed"]
+ durations=[z["sessions"] for z in closed]; returns=[z["return_pct"] for z in closed]
+ mm.update({"closed_trades":len(closed),
+  "avg_closed_holding_sessions":float(np.mean(durations)) if durations else np.nan,
+  "median_closed_holding_sessions":float(np.median(durations)) if durations else np.nan,
+  "max_closed_holding_sessions":int(max(durations)) if durations else np.nan,
+  "closed_win_rate_pct":float(np.mean(np.asarray(returns)>0)*100) if returns else np.nan,
+  "closed_profit_factor":float(sum(x for x in returns if x>0)/abs(sum(x for x in returns if x<0))) if any(x<0 for x in returns) else np.nan})
+ hybrid_bb_rows.append({"entry":"VWMA18/SMA150","exit_rule":exit_label,"one_way_cost_pct":0.15,**mm})
+ for z in tt: hybrid_bb_trade_rows.append({"exit_rule":exit_label,**z})
+hybrid_bb_df=pd.DataFrame(hybrid_bb_rows).sort_values(["cagr_pct","sharpe"],ascending=False)
+hybrid_bb_df.to_csv("hybrid_vwma18_sma150_bollinger_exits.csv",index=False)
+pd.DataFrame(hybrid_bb_trade_rows).to_csv("hybrid_vwma18_sma150_bollinger_trades.csv",index=False)
+print("\\n=== HYBRID VWMA18/SMA150: BOLLINGER EXIT VALIDATION ===")
+print(hybrid_bb_df.to_string(index=False))
+hybrid_wf_rows=[]
+for period,lo,hi in [("2010-2015","2010-01-01","2016-01-01"),("2016-2020","2016-01-01","2021-01-01"),("2021-2026","2021-01-01",END)]:
+ aa=int(dates.searchsorted(pd.Timestamp(lo))); bb=int(dates.searchsorted(pd.Timestamp(hi),side="left"))
+ for exit_label,exit_array in hybrid_exit_library.items():
+  pm,_,pt=run_engine(hybrid_entry,exit_array,hybrid_strength,0.0015,aa,bb)
+  closed=[z for z in pt if z.get("status")=="closed"]
+  pm["closed_trades"]=len(closed)
+  pm["avg_closed_holding_sessions"]=float(np.mean([z["sessions"] for z in closed])) if closed else np.nan
+  hybrid_wf_rows.append({"period":period,"entry":"VWMA18/SMA150","exit_rule":exit_label,**pm})
+hybrid_wf_df=pd.DataFrame(hybrid_wf_rows)
+hybrid_wf_df.to_csv("hybrid_vwma18_sma150_bollinger_subperiods.csv",index=False)
+print("\\n=== HYBRID VWMA18/SMA150: FIXED-PARAMETER SUBPERIODS ===")
+print(hybrid_wf_df.to_string(index=False))
