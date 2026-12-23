@@ -38,4 +38,6 @@ jobs:
             fair_strategy_comparison.csv
             daily_trend_pullback_results.csv
             daily_trend_pullback_trades.csv
+            m1_m2_ablation_results.csv
+            m1_m2_ablation_trades.csv
           if-no-files-found: error
