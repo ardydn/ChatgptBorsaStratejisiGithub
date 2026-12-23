@@ -50,9 +50,11 @@ jobs:
             sma_18_150_bollinger_exit_trades.csv
             sma_vwma_walkforward_results.csv
             broad_crossover_parameter_grid.csv
-            broad_crossover_cost_stress.csv
             broad_crossover_walkforward.csv
             broad_crossover_top_neighborhood.csv
             sma_vwma_crossover_trades.csv
             sma_vwma_crossover_results.csv
+            crossover_per_stock_diagnostics.csv
+            crossover_per_stock_trades.csv
+            crossover_shared_portfolio_stock_attribution.csv
           if-no-files-found: error
