@@ -58,4 +58,5 @@ jobs:
             crossover_per_stock_trades.csv
             crossover_shared_portfolio_stock_attribution.csv
             crossover_leave_one_stock_out.csv
+            crossover_fixed_parameter_subperiods.csv
           if-no-files-found: error
