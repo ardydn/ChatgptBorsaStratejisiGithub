@@ -783,3 +783,121 @@ pd.DataFrame(sma_exit_trades).to_csv("sma_18_150_exit_trades.csv",index=False)
 print("\\n=== SMA 18/150 EXIT-RULE COMPARISON ===")
 print(sma_exit_df.to_string(index=False))
 print("\\nCSV written: sma_18_150_exit_comparison.csv and sma_18_150_exit_trades.csv")
+
+
+# ---------------- POSITION-AWARE ATR TRAILING STOP ----------------
+# Fixed SMA18/150 entry. Stops are calculated only from information available
+# at the prior close, then checked against today's open/low (no look-ahead).
+# Stop ratchets upward only. If the market gaps below the stop, fill at open;
+# otherwise a touch fills at the stop. SMA50 close signal is also next-open.
+def run_sma_atr_trailing(mult, use_sma50=False, cost=0.0015, start=0, end=None):
+    if end is None: end=T
+    cash=float(INITIAL); positions={}; nav=[]; counts=[]; exposure=0; trades=[]
+    for t in range(start,end):
+        exited=set()
+        if t>start:
+            # Exit decisions for positions carried from the previous session.
+            for j in list(positions):
+                p=positions[j]
+                op=O_np[t,j]; lo=L_np[t,j]
+                sma_exit=bool((C.iloc[t-1,j] < sma50_line.iloc[t-1,j])) if use_sma50 and pd.notna(sma50_line.iloc[t-1,j]) else False
+                stop=p["stop"]
+                stop_hit=np.isfinite(op) and np.isfinite(lo) and (op<=stop or lo<=stop)
+                if sma_exit or stop_hit:
+                    if sma_exit:
+                        fill=op if np.isfinite(op) and op>0 else stop
+                    elif op<=stop:
+                        fill=op
+                    else:
+                        fill=stop
+                    cash += p["qty"]*fill*(1-cost)
+                    trades.append({"symbol":SYMBOLS[j],"buy_date":str(dates[p["buy_day"]].date()),
+                        "sell_date":str(dates[t].date()),"return_pct":(fill/p["buy"]*(1-cost)/(1+cost)-1)*100,
+                        "sessions":t-p["buy_day"],"exit_reason":"SMA50" if sma_exit else "ATR_STOP","status":"closed"})
+                    del positions[j]; exited.add(j)
+                else:
+                    # Today's high and ATR are used only to set tomorrow's stop.
+                    h=H_np[t,j]
+                    atr=float(atr20_line.iloc[t,j]) if pd.notna(atr20_line.iloc[t,j]) else np.nan
+                    if np.isfinite(h): p["highwater"]=max(p["highwater"],h)
+                    if np.isfinite(atr) and atr>0:
+                        p["stop"]=max(p["stop"],p["highwater"]-mult*atr)
+            equity_open=cash
+            for j,p in positions.items():
+                op=O_np[t,j]
+                if not np.isfinite(op) or op<=0: op=C_np[t-1,j]
+                if np.isfinite(op) and op>0: equity_open+=p["qty"]*op
+            slots=MAX_POS-len(positions)
+            if slots>0:
+                candidates=[j for j in range(N) if j not in positions and j not in exited
+                    and sma_e[t-1,j] and np.isfinite(O_np[t,j]) and O_np[t,j]>0]
+                candidates.sort(key=lambda j:sma_strength[t-1,j],reverse=True)
+                for j in candidates[:slots]:
+                    atr=float(atr20_line.iloc[t-1,j]) if pd.notna(atr20_line.iloc[t-1,j]) else np.nan
+                    if not np.isfinite(atr) or atr<=0: continue
+                    price=O_np[t,j]
+                    allocation=min(cash,equity_open/MAX_POS)
+                    if allocation<=0: continue
+                    qty=allocation*(1-cost)/price
+                    cash-=allocation
+                    positions[j]={"qty":qty,"buy":price,"buy_day":t,
+                        "highwater":price,"stop":price-mult*atr}
+        equity=cash
+        for j,p in positions.items():
+            px=C_np[t,j]
+            if np.isfinite(px) and px>0: equity+=p["qty"]*px
+        nav.append(equity); counts.append(len(positions))
+        if positions: exposure+=1
+    for j,p in positions.items():
+        px=C_np[end-1,j]
+        if np.isfinite(px) and px>0:
+            trades.append({"symbol":SYMBOLS[j],"buy_date":str(dates[p["buy_day"]].date()),
+                "sell_date":str(dates[end-1].date()),"return_pct":(px/p["buy"]-1)*100,
+                "sessions":end-1-p["buy_day"],"exit_reason":"OPEN","status":"open_marked"})
+    s=pd.Series(nav,index=dates[start:end],dtype=float)
+    d=s.pct_change().dropna()
+    years=max((s.index[-1]-s.index[0]).days/365.25,1/365.25)
+    closed=[x for x in trades if x["status"]=="closed"]
+    durations=[x["sessions"] for x in closed]
+    rets=[x["return_pct"] for x in closed]
+    m={"final_capital":float(s.iloc[-1]),
+       "cagr_pct":float(((s.iloc[-1]/INITIAL)**(1/years)-1)*100),
+       "max_drawdown_pct":float((s/s.cummax()-1).min()*100),
+       "sharpe":float(d.mean()/d.std()*np.sqrt(252)) if len(d)>1 and d.std()>0 else np.nan,
+       "closed_trades":len(closed),
+       "closed_win_rate_pct":float(np.mean(np.array(rets)>0)*100) if rets else np.nan,
+       "closed_profit_factor":float(sum(x for x in rets if x>0)/abs(sum(x for x in rets if x<0))) if any(x<0 for x in rets) else np.nan,
+       "avg_closed_holding_sessions":float(np.mean(durations)) if durations else np.nan,
+       "median_closed_holding_sessions":float(np.median(durations)) if durations else np.nan,
+       "max_closed_holding_sessions":int(max(durations)) if durations else np.nan,
+       "exposure_pct":float(exposure/len(s)*100),"avg_positions":float(np.mean(counts))}
+    return m,s,trades
+
+trail_rows=[]; trail_trades=[]
+for mult in [2.0,2.5,3.0,3.5]:
+    for with_sma50 in [False,True]:
+        label=f"ATR trailing {mult:.1f}x" + (" + SMA50 backup" if with_sma50 else "")
+        met,nav,trades=run_sma_atr_trailing(mult,with_sma50,0.0015)
+        trail_rows.append({"exit_rule":label,"atr_multiple":mult,"sma50_backup":with_sma50,
+            "one_way_cost_pct":0.15,**met})
+        for trd in trades: trail_trades.append({"exit_rule":label,**trd})
+trail_df=pd.DataFrame(trail_rows).sort_values(["sharpe","cagr_pct"],ascending=False)
+trail_df.to_csv("sma_18_150_atr_trailing_results.csv",index=False)
+pd.DataFrame(trail_trades).to_csv("sma_18_150_atr_trailing_trades.csv",index=False)
+print("\n=== SMA18/150 POSITION-AWARE ATR TRAILING ===")
+print(trail_df.to_string(index=False))
+print("\nCSV written: sma_18_150_atr_trailing_results.csv and sma_18_150_atr_trailing_trades.csv")
+
+# Chronological subperiod check for the leading ATR candidates, fixed parameters.
+trail_period_rows=[]
+for label,lo,hi in [("2010-2015","2010-01-01","2016-01-01"),
+                    ("2016-2020","2016-01-01","2021-01-01"),
+                    ("2021-2026","2021-01-01",END)]:
+    a=int(dates.searchsorted(pd.Timestamp(lo))); b=int(dates.searchsorted(pd.Timestamp(hi),side="left"))
+    for mult,with_sma50 in [(2.5,False),(3.0,False),(2.5,True),(3.0,True)]:
+        met,_,_=run_sma_atr_trailing(mult,with_sma50,0.0015,a,b)
+        trail_period_rows.append({"period":label,"atr_multiple":mult,"sma50_backup":with_sma50,**met})
+trail_period_df=pd.DataFrame(trail_period_rows)
+trail_period_df.to_csv("sma_18_150_atr_trailing_subperiods.csv",index=False)
+print("\n=== ATR TRAILING CHRONOLOGICAL SUBPERIODS ===")
+print(trail_period_df.to_string(index=False))
