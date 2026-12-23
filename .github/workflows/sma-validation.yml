@@ -59,4 +59,7 @@ jobs:
             crossover_shared_portfolio_stock_attribution.csv
             crossover_leave_one_stock_out.csv
             crossover_fixed_parameter_subperiods.csv
+            hybrid_vwma18_sma150_atr_chandelier_zero_cost.csv
+            hybrid_vwma18_sma150_atr_chandelier_trades_zero_cost.csv
+            hybrid_vwma18_sma150_atr_chandelier_subperiods_zero_cost.csv
           if-no-files-found: error
