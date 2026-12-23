@@ -564,3 +564,136 @@ pd.DataFrame(pullback_trade_rows).to_csv("daily_trend_pullback_trades.csv",index
 print("\\n=== NEW DAILY TREND-PULLBACK FAMILY (0.15% ONE-WAY COST) ===")
 print(pullback_df.to_string(index=False))
 print("\\nCSV written: daily_trend_pullback_results.csv and daily_trend_pullback_trades.csv")
+
+
+# ---------------- ORIGINAL STRATEGY: M1 / M2 ABLATION ----------------
+# Test whether the one-day M2 wait/filter adds value, and isolate each M2
+# eligibility condition. M1 itself remains identical in every variant.
+# M1: RSI14 crosses above 30, bullish/flat candle, volume > SMA20, ATR valid.
+# M2 baseline: next day's High < M1 ATR target AND Close < upper BB.
+# Extra diagnostics: M2 bullish candle and M2 volume confirmation are tested
+# separately; they were NOT part of the original notebook's M2 definition.
+VOL_MA20 = V.rolling(20, min_periods=20).mean().to_numpy(float)
+
+def run_m1_m2_ablation(mode, cost=0.0015, start=0, end=None):
+    if end is None: end=T
+    cash=float(INITIAL); positions={}; pending={}
+    nav=[]; counts=[]; exposure=0; trades=[]
+    m1_count=0; m2_seen=0; m2_pass=0; order_count=0
+    for t in range(start,end):
+        # Existing positions: close-confirmed target exit, executable today.
+        for j in list(positions):
+            p=positions[j]
+            if t>p["entry_i"] and np.isfinite(BB_UP[t,j]):
+                level=min(p["target"],BB_UP[t,j])
+                px=None
+                if O_np[t,j]>=level: px=O_np[t,j]
+                elif H_np[t,j]>=level: px=level
+                if px is not None:
+                    cash += p["qty"]*px*(1-cost)
+                    trades.append({"symbol":SYMBOLS[j],"entry_i":p["entry_i"],
+                        "exit_i":t,"return_pct":(px/p["buy"]*(1-cost)/(1+cost)-1)*100,
+                        "sessions":t-p["entry_i"],"status":"closed"})
+                    del positions[j]
+        # Pending limit orders: same cancellation/fill priority for all variants.
+        for j in list(pending):
+            q=pending[j]; q["age"] += 1
+            if H_np[t,j]>=q["target"]:
+                del pending[j]; continue
+            if np.isfinite(BB_UP[t,j]) and BB_UP[t,j]<=q["limit"]:
+                del pending[j]; continue
+            px=None
+            if O_np[t,j]<=q["limit"]: px=O_np[t,j]
+            elif L_np[t,j]<=q["limit"]: px=q["limit"]
+            if px is not None:
+                if j not in positions and len(positions)<MAX_POS:
+                    equity=cash+sum(x["qty"]*C_np[t,k] for k,x in positions.items()
+                                    if np.isfinite(C_np[t,k]))
+                    alloc=min(cash,equity/MAX_POS)
+                    if alloc>0:
+                        qty=alloc*(1-cost)/px
+                        cash-=alloc
+                        positions[j]={"qty":qty,"buy":px,"entry_i":t,"target":q["target"]}
+                del pending[j]
+            elif q["age"]>=3:
+                del pending[j]
+        # New signals/orders at today's close. All variants use completed bars.
+        for j in range(N):
+            if j in positions or j in pending: continue
+            if mode=="M1_ONLY":
+                if ORIG_M1[t,j]:
+                    m1_count+=1; order_count+=1
+                    pending[j]={"limit":C_np[t,j],"target":ORIG_TARGET[t,j],"age":0}
+                continue
+            if t<=start or not ORIG_M1[t-1,j]: continue
+            m1_count+=1; m2_seen+=1
+            atr_ok=H_np[t,j] < ORIG_TARGET[t-1,j]
+            bb_ok=np.isfinite(BB_UP[t,j]) and C_np[t,j] < BB_UP[t,j]
+            green_ok=C_np[t,j]>=O_np[t,j]
+            vol_ok=np.isfinite(VOL_MA20[t,j]) and V_np[t,j]>VOL_MA20[t,j]
+            if mode in ("M1_M2_BASE","M2_NO_ATR","M2_NO_BB","M2_NONE","M2_GREEN","M2_VOLUME"):
+                pass
+            if mode=="M1_M2_BASE": accepted=atr_ok and bb_ok
+            elif mode=="M2_NO_ATR": accepted=bb_ok
+            elif mode=="M2_NO_BB": accepted=atr_ok
+            elif mode=="M2_NONE": accepted=True
+            elif mode=="M2_GREEN": accepted=atr_ok and bb_ok and green_ok
+            elif mode=="M2_VOLUME": accepted=atr_ok and bb_ok and vol_ok
+            else: raise ValueError("Unknown ablation mode: "+mode)
+            if accepted:
+                m2_pass+=1; order_count+=1
+                pending[j]={"limit":C_np[t,j],"target":ORIG_TARGET[t-1,j],"age":0}
+        equity=cash
+        for j,p in positions.items():
+            px=C_np[t,j]
+            if np.isfinite(px) and px>0: equity+=p["qty"]*px
+        nav.append(equity); counts.append(len(positions))
+        if positions: exposure+=1
+    s=pd.Series(nav,index=dates[start:end],dtype=float)
+    daily=s.pct_change().dropna()
+    years=max((s.index[-1]-s.index[0]).days/365.25,1/365.25)
+    closed=[x for x in trades if x["status"]=="closed"]
+    rets=[x["return_pct"] for x in closed]
+    losses=sum(x for x in rets if x<0)
+    metrics={
+        "final_capital":float(s.iloc[-1]),
+        "cagr_pct":float(((s.iloc[-1]/INITIAL)**(1/years)-1)*100),
+        "max_drawdown_pct":float((s/s.cummax()-1).min()*100),
+        "sharpe":float(daily.mean()/daily.std()*np.sqrt(252)) if len(daily)>1 and daily.std()>0 else np.nan,
+        "closed_trades":len(closed),
+        "win_rate_pct":float(np.mean(np.array(rets)>0)*100) if rets else np.nan,
+        "profit_factor":float(sum(x for x in rets if x>0)/abs(losses)) if losses<0 else np.nan,
+        "avg_holding_sessions":float(np.mean([x["sessions"] for x in closed])) if closed else np.nan,
+        "median_holding_sessions":float(np.median([x["sessions"] for x in closed])) if closed else np.nan,
+        "exposure_pct":float(exposure/len(s)*100),
+        "avg_positions":float(np.mean(counts)),
+        "m1_events":m1_count,"m2_checks":m2_seen,"m2_passes":m2_pass,
+        "orders_created":order_count,"pending_at_end":len(pending)
+    }
+    return metrics,s,closed
+
+ablation_modes=[
+    ("M1 only (no M2 wait)","M1_ONLY"),
+    ("Original M1 + M2","M1_M2_BASE"),
+    ("M1 + M2 without ATR ceiling","M2_NO_ATR"),
+    ("M1 + M2 without Bollinger filter","M2_NO_BB"),
+    ("M1 + unconditional next-day M2","M2_NONE"),
+    ("M1 + M2 plus bullish candle","M2_GREEN"),
+    ("M1 + M2 plus volume confirmation","M2_VOLUME")
+]
+ablation_rows=[]
+ablation_trades=[]
+for label,mode in ablation_modes:
+    met,nav,trades=run_m1_m2_ablation(mode,0.0015)
+    ablation_rows.append({"variant":label,"mode":mode,**met})
+    for tr in trades:
+        ablation_trades.append({"variant":label,"symbol":tr["symbol"],
+            "entry_date":str(dates[tr["entry_i"]].date()),
+            "exit_date":str(dates[tr["exit_i"]].date()),
+            **{k:v for k,v in tr.items() if k not in ("symbol","entry_i","exit_i")}})
+ablation_df=pd.DataFrame(ablation_rows).sort_values(["sharpe","cagr_pct"],ascending=False)
+ablation_df.to_csv("m1_m2_ablation_results.csv",index=False)
+pd.DataFrame(ablation_trades).to_csv("m1_m2_ablation_trades.csv",index=False)
+print("\\n=== M1/M2 ABLATION (0.15% ONE-WAY COST) ===")
+print(ablation_df.to_string(index=False))
+print("\\nCSV written: m1_m2_ablation_results.csv and m1_m2_ablation_trades.csv")
