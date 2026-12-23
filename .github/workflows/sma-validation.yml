@@ -40,4 +40,5 @@ jobs:
             daily_trend_pullback_trades.csv
             m1_m2_ablation_results.csv
             m1_m2_ablation_trades.csv
+            m1_m2_subperiod_results.csv
           if-no-files-found: error
