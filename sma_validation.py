@@ -1172,6 +1172,7 @@ wf_splits = [
     ("Train 2010-2015 / Test 2016-2020","2016-01-01","2021-01-01"),
     ("Train 2010-2020 / Test 2021-2026","2021-01-01",END),
 ]
+hybrid_key = ("VWMA",18,"SMA",150)
 fixed_hybrid = broad_signals[hybrid_key]
 for fold_name, test_start, test_end in wf_splits:
     test_a = int(dates.searchsorted(pd.Timestamp(test_start)))
