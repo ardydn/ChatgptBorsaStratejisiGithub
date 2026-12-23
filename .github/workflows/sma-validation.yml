@@ -36,4 +36,6 @@ jobs:
             sma_walkforward_results.csv
             atr_sizing_results.csv
             fair_strategy_comparison.csv
+            daily_trend_pullback_results.csv
+            daily_trend_pullback_trades.csv
           if-no-files-found: error
