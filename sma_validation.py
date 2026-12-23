@@ -506,3 +506,5 @@ fair_df.to_csv("fair_strategy_comparison.csv",index=False)
 print("\n=== FAIR PORTFOLIO COMPARISON (0.15% ONE-WAY COST) ===")
 print(fair_df.to_string(index=False))
 print("\nCSV written: fair_strategy_comparison.csv")
+
+# Re-run fair comparison after fixing pending-order strength metadata.
