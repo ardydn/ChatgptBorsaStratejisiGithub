@@ -349,6 +349,7 @@ def original_signal_arrays():
     bbup = bbmid + 2.0*bbstd
     m1 = np.zeros((T,N), dtype=bool)
     target = np.full((T,N), np.nan)
+    strength = np.full((T,N), -np.inf)
     for j,sym in enumerate(SYMBOLS):
         close = C[sym]
         delta = close.diff()
@@ -364,9 +365,10 @@ def original_signal_arrays():
         cross = (rr.shift(1)<30)&(rr>=30)
         m1[:,j] = (cross & (C[sym]>=O[sym]) & (V[sym]>volma[sym]) & aa.notna()).fillna(False).to_numpy(bool)
         target[:,j] = (close+2.0*aa).to_numpy(float)
-    return m1,target,bbup.to_numpy(float)
+        strength[:,j] = ((V[sym]/volma[sym]) + (rr-30.0)/100.0).to_numpy(float)
+    return m1,target,bbup.to_numpy(float),strength
 
-ORIG_M1, ORIG_TARGET, BB_UP = original_signal_arrays()
+ORIG_M1, ORIG_TARGET, BB_UP, ORIG_STRENGTH = original_signal_arrays()
 
 def run_original_portfolio(cost=0.0015, start=0, end=None):
     if end is None: end=T
@@ -405,7 +407,7 @@ def run_original_portfolio(cost=0.0015, start=0, end=None):
             elif q["age"]>=3:
                 del pending[j]
         # 3) Allocate to fills, respecting 3 concurrent slots.
-        for j,fill,q in sorted(filled_today,key=lambda x:x[0]):
+        for j,fill,q in sorted(filled_today,key=lambda x:x[2]["strength"],reverse=True):
             if j in positions or len(positions)>=MAX_POS: continue
             equity_now=cash+sum(x["qty"]*C_np[t,k] for k,x in positions.items() if np.isfinite(C_np[t,k]))
             allocation=min(cash,equity_now/MAX_POS)
@@ -492,6 +494,10 @@ for label,lo,hi in periods:
     if b-a<30: continue
     om,onav,otr=run_original_portfolio(0.0015,a,b)
     sm,snav,strades=run_engine(sma_e,sma_x,sma_strength,0.0015,a,b)
+    sd=snav.pct_change().dropna()
+    sm["sortino"]=float(sd.mean()/sd[sd<0].std()*np.sqrt(252)) if len(sd)>1 and sd[sd<0].std()>0 else np.nan
+    sm["trades"]=len(strades)
+    sm["closed_trades"]=sum(x.get("status")=="closed" for x in strades)
     bm,bnav=run_buyhold_portfolio(0.0015,a,b)
     for model,metrics in [("Original RSI-M1-M2",om),("SMA 18/150",sm),("Equal-weight buy&hold",bm)]:
         fair_rows.append({"period":label,"model":model,**metrics})
