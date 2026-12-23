@@ -43,4 +43,7 @@ jobs:
             m1_m2_subperiod_results.csv
             sma_18_150_exit_comparison.csv
             sma_18_150_exit_trades.csv
+            sma_18_150_atr_trailing_results.csv
+            sma_18_150_atr_trailing_trades.csv
+            sma_18_150_atr_trailing_subperiods.csv
           if-no-files-found: error
