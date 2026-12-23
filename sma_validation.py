@@ -508,3 +508,59 @@ print(fair_df.to_string(index=False))
 print("\nCSV written: fair_strategy_comparison.csv")
 
 # Re-run fair comparison after fixing pending-order strength metadata.
+
+
+# ---------------- NEW FAMILY: DAILY TREND-PULLBACK RECLAIM ----------------
+# Distinct from the previously tested SMA crossovers and RSI oversold systems.
+# Entry: established rising long trend + intermediate trend + pullback toward
+# EMA20 in recent sessions + bullish reclaim. Exits are close-confirmed and
+# filled at the next open, so no same-bar look-ahead.
+ema10=C.ewm(span=10,adjust=False,min_periods=10).mean()
+ema20=C.ewm(span=20,adjust=False,min_periods=20).mean()
+ema50=C.ewm(span=50,adjust=False,min_periods=50).mean()
+sma150=C.rolling(150,min_periods=150).mean()
+trend_up=(C>sma150)&(sma150>sma150.shift(20))&(ema20>ema50)
+recent_touch=(L.rolling(5,min_periods=1).min()<=ema20*1.015)
+rsi14=pd.DataFrame(index=dates,columns=SYMBOLS,dtype=float)
+for _j,_sym in enumerate(SYMBOLS):
+    _delta=C[_sym].diff()
+    _gain=wilder(_delta.clip(lower=0),14)
+    _loss=wilder(-_delta.clip(upper=0),14)
+    _rs=_gain/_loss.replace(0,np.nan)
+    rsi14[_sym]=(100-100/(1+_rs)).mask((_loss==0)&(_gain>0),100).mask((_gain==0)&(_loss>0),0)
+
+pullback_rows=[]
+pullback_trade_rows=[]
+for rsi_floor in [35,40,45]:
+    # Close crosses back above EMA20 after a recent EMA20-area pullback.
+    reclaim=(C>ema20)&(C.shift(1)<=ema20.shift(1))&recent_touch&trend_up&(rsi14>=rsi_floor)
+    entry=reclaim.fillna(False).to_numpy(bool)
+    for exit_mode in ["EMA20_close","EMA50_close","EMA20_or_RSI45"]:
+        if exit_mode=="EMA20_close":
+            exit_signal=(C<ema20).fillna(False).to_numpy(bool)
+        elif exit_mode=="EMA50_close":
+            exit_signal=(C<ema50).fillna(False).to_numpy(bool)
+        else:
+            exit_signal=((C<ema20)|(rsi14<45)).fillna(False).to_numpy(bool)
+        strength=((C-sma150)/C).replace([np.inf,-np.inf],np.nan).fillna(-999).to_numpy(float)
+        met,nav,trades=run_engine(entry,exit_signal,strength,0.0015)
+        closed=[x for x in trades if x.get("status")=="closed"]
+        durations=[x["sessions"] for x in closed]
+        rets=[x["return_pct"] for x in closed]
+        met.update({
+            "avg_closed_holding_sessions":float(np.mean(durations)) if durations else np.nan,
+            "median_closed_holding_sessions":float(np.median(durations)) if durations else np.nan,
+            "p90_closed_holding_sessions":float(np.percentile(durations,90)) if durations else np.nan,
+            "avg_closed_trade_return_pct":float(np.mean(rets)) if rets else np.nan,
+            "profit_factor":float(sum(x for x in rets if x>0)/abs(sum(x for x in rets if x<0))) if any(x<0 for x in rets) else np.nan,
+            "closed_trades_only":len(closed)
+        })
+        pullback_rows.append({"strategy":f"TrendPullback RSI>={rsi_floor} / {exit_mode}",**met})
+        for x in trades:
+            pullback_trade_rows.append({"strategy":f"TrendPullback RSI>={rsi_floor} / {exit_mode}",**x})
+pullback_df=pd.DataFrame(pullback_rows).sort_values(["sharpe","cagr_pct"],ascending=False)
+pullback_df.to_csv("daily_trend_pullback_results.csv",index=False)
+pd.DataFrame(pullback_trade_rows).to_csv("daily_trend_pullback_trades.csv",index=False)
+print("\\n=== NEW DAILY TREND-PULLBACK FAMILY (0.15% ONE-WAY COST) ===")
+print(pullback_df.to_string(index=False))
+print("\\nCSV written: daily_trend_pullback_results.csv and daily_trend_pullback_trades.csv")
