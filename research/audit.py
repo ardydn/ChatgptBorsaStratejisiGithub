@@ -83,6 +83,12 @@ def equal_weight(R, cols, a, b):
     r[0] = 0
     return np.cumprod(1 + r)
 
+def buy_hold(M, cols, a, b):
+    """Gercek al-tut: donem basinda fiyati olanlara esit para, sonra dokunma."""
+    px = M[a:b][:, cols]
+    px = px[:, ~np.isnan(px[0])]
+    return (px / px[0]).mean(axis=1)
+
 def main():
     Odf, Cdf, Vdf = download()
     keep = Odf.index >= "2008-01-01"
@@ -102,6 +108,7 @@ def main():
             a, b = ix(lo), ix(hi)
             base = {"universe": uname, "period": pname}
             rows.append({**base, "model": "esit_agirlik", "cost_pct": 0, **stats(equal_weight(R, cols, a, b), dates[a:b])})
+            rows.append({**base, "model": "al_tut", "cost_pct": 0, **stats(buy_hold(M, cols, a, b), dates[a:b])})
             for mname, sig in models.items():
                 for c in COSTS:
                     rows.append({**base, "model": mname, "cost_pct": c * 100,
@@ -115,7 +122,8 @@ def main():
         cols = sorted(rng.choice(len(names), 10, replace=False).tolist())
         s = stats(run(O, M, main_sig, cols, a, b, COSTS[1]), dates[a:b])
         e = stats(equal_weight(R, cols, a, b), dates[a:b])
-        rand.append({"trial": i, "cagr": s["cagr"], "ew_cagr": e["cagr"], "excess": s["cagr"] - e["cagr"],
+        h = stats(buy_hold(M, cols, a, b), dates[a:b])
+        rand.append({"bh_cagr": h["cagr"], "excess_bh": s["cagr"] - h["cagr"], "bh_maxdd": h["maxdd"], "trial": i, "cagr": s["cagr"], "ew_cagr": e["cagr"], "excess": s["cagr"] - e["cagr"],
                      "maxdd": s["maxdd"], "ew_maxdd": e["maxdd"]})
     pd.DataFrame(rand).to_csv(OUT / "random10.csv", index=False)
 
