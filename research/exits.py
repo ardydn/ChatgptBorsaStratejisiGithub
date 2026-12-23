@@ -35,6 +35,7 @@ class Data:
         O, H, L, C, V, X = download()
         s.dates, s.names = C.index, list(C.columns)
         M = C.ffill(); s.M, s.C = M.to_numpy(float), C.to_numpy(float)
+        s.V = V.to_numpy(float)
         s.O, s.H, s.L = (x.to_numpy(float) for x in (O, H, L))
         ma = lambda n: per_stock(C, lambda _, c: c.rolling(n).mean()).ffill()
         def vwma(n):
