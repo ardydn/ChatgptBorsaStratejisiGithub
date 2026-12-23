@@ -34,4 +34,5 @@ jobs:
           path: |
             sma_validation_results.csv
             sma_walkforward_results.csv
+            atr_sizing_results.csv
           if-no-files-found: error
