@@ -1446,3 +1446,106 @@ fixed_period_df = pd.DataFrame(fixed_period_rows)
 fixed_period_df.to_csv("crossover_fixed_parameter_subperiods.csv",index=False)
 print("\\n=== FIXED PARAMETER SUBPERIOD COMPARISON (ZERO COST) ===")
 print(fixed_period_df.to_string(index=False))
+
+
+# ---------------- HYBRID VWMA18/SMA150: ATR CHANDELIER EXIT RESEARCH (ZERO COST) ----------------
+# Fixed VWMA18/SMA150 entry; trailing stop = highest high since entry - k*ATR20.
+# Check yesterday's stop against today's open/low before updating it with today's high.
+# All exits use next-session open or stop price; zero commission/spread/slippage.
+atr20_hybrid = pd.DataFrame(np.maximum.reduce([
+    (H-L).to_numpy(float),(H-C.shift(1)).abs().to_numpy(float),
+    (L-C.shift(1)).abs().to_numpy(float)]),index=dates,columns=SYMBOLS
+).rolling(20,min_periods=20).mean()
+ATR20_H=atr20_hybrid.to_numpy(float)
+
+def run_hybrid_atr_chandelier(mult,start=0,end=None):
+    if end is None: end=T
+    cash=float(INITIAL); positions={}; nav=[]; counts=[]; exposure=0; trades=[]
+    for t in range(start,end):
+        exited=set()
+        if t>start:
+            for j in list(positions):
+                p=positions[j]; op=O_np[t,j]; lo=L_np[t,j]; stop=p["stop"]
+                if np.isfinite(op) and np.isfinite(lo) and (op<=stop or lo<=stop):
+                    fill=op if op<=stop else stop
+                    cash+=p["qty"]*fill
+                    trades.append({"symbol":SYMBOLS[j],"buy_date":str(dates[p["buy_day"]].date()),
+                        "sell_date":str(dates[t].date()),"return_pct":(fill/p["buy"]-1)*100,
+                        "sessions":t-p["buy_day"],"exit_reason":"ATR_CHANDELIER","status":"closed"})
+                    del positions[j]; exited.add(j)
+                else:
+                    h=H_np[t,j]; atr=ATR20_H[t,j]
+                    if np.isfinite(h): p["highwater"]=max(p["highwater"],h)
+                    if np.isfinite(atr) and atr>0: p["stop"]=max(p["stop"],p["highwater"]-mult*atr)
+            equity_open=cash
+            for j,p in positions.items():
+                op=O_np[t,j]
+                if not np.isfinite(op) or op<=0: op=C_np[t-1,j]
+                if np.isfinite(op) and op>0: equity_open+=p["qty"]*op
+            slots=MAX_POS-len(positions)
+            if slots>0:
+                candidates=[j for j in range(N) if j not in positions and j not in exited
+                    and hybrid_entry[t-1,j] and np.isfinite(O_np[t,j]) and O_np[t,j]>0]
+                candidates.sort(key=lambda j:hybrid_strength[t-1,j],reverse=True)
+                for j in candidates[:slots]:
+                    atr=ATR20_H[t-1,j]
+                    if not np.isfinite(atr) or atr<=0: continue
+                    price=O_np[t,j]; allocation=min(cash,equity_open/MAX_POS)
+                    if allocation<=0: continue
+                    qty=allocation/price; cash-=allocation
+                    positions[j]={"qty":qty,"buy":price,"buy_day":t,"highwater":price,"stop":price-mult*atr}
+        equity=cash
+        for j,p in positions.items():
+            px=C_np[t,j]
+            if np.isfinite(px) and px>0: equity+=p["qty"]*px
+        nav.append(equity); counts.append(len(positions))
+        if positions: exposure+=1
+    for j,p in positions.items():
+        px=C_np[end-1,j]
+        if np.isfinite(px) and px>0:
+            trades.append({"symbol":SYMBOLS[j],"buy_date":str(dates[p["buy_day"]].date()),
+                "sell_date":str(dates[end-1].date()),"return_pct":(px/p["buy"]-1)*100,
+                "sessions":end-1-p["buy_day"],"exit_reason":"OPEN","status":"open_marked"})
+    s=pd.Series(nav,index=dates[start:end],dtype=float); d=s.pct_change().dropna()
+    years=max((s.index[-1]-s.index[0]).days/365.25,1/365.25)
+    closed=[x for x in trades if x["status"]=="closed"]; rets=[x["return_pct"] for x in closed]
+    dur=[x["sessions"] for x in closed]
+    m={"final_capital":float(s.iloc[-1]),"cagr_pct":float(((s.iloc[-1]/INITIAL)**(1/years)-1)*100),
+       "max_drawdown_pct":float((s/s.cummax()-1).min()*100),
+       "sharpe":float(d.mean()/d.std()*np.sqrt(252)) if len(d)>1 and d.std()>0 else np.nan,
+       "closed_trades":len(closed),"closed_win_rate_pct":float(np.mean(np.asarray(rets)>0)*100) if rets else np.nan,
+       "avg_closed_holding_sessions":float(np.mean(dur)) if dur else np.nan,
+       "exposure_pct":float(exposure/len(s)*100),"avg_positions":float(np.mean(counts))}
+    return m,s,trades
+
+hybrid_atr_rows=[]; hybrid_atr_trade_rows=[]
+for mult in [2.0,2.5,3.0,3.5,4.0]:
+    met,_,trs=run_hybrid_atr_chandelier(mult)
+    hybrid_atr_rows.append({"exit_rule":f"ATR20 chandelier {mult:.1f}x","atr_multiple":mult,
+        "one_way_cost_pct":0.0,**met})
+    hybrid_atr_trade_rows.extend([{"atr_multiple":mult,**z} for z in trs])
+bm,_,btrs=run_engine(hybrid_entry,hybrid_paired_exit,hybrid_strength,0.0)
+bc=[z for z in btrs if z.get("status")=="closed"]
+hybrid_atr_rows.append({"exit_rule":"Original paired crossover","atr_multiple":np.nan,
+    "one_way_cost_pct":0.0,**bm,"closed_trades":len(bc),
+    "avg_closed_holding_sessions":float(np.mean([z["sessions"] for z in bc])) if bc else np.nan})
+hybrid_atr_trade_rows.extend([{"atr_multiple":np.nan,**z} for z in btrs])
+hybrid_atr_df=pd.DataFrame(hybrid_atr_rows).sort_values(["sharpe","cagr_pct"],ascending=False)
+hybrid_atr_df.to_csv("hybrid_vwma18_sma150_atr_chandelier_zero_cost.csv",index=False)
+pd.DataFrame(hybrid_atr_trade_rows).to_csv("hybrid_vwma18_sma150_atr_chandelier_trades_zero_cost.csv",index=False)
+print("\\n=== VWMA18/SMA150 ATR CHANDELIER EXITS: ZERO COST ===")
+print(hybrid_atr_df.to_string(index=False))
+
+hybrid_atr_period_rows=[]
+for period,lo,hi in [("2010-2015","2010-01-01","2016-01-01"),
+                     ("2016-2020","2016-01-01","2021-01-01"),("2021-2026","2021-01-01",END)]:
+    aa=int(dates.searchsorted(pd.Timestamp(lo))); bb=int(dates.searchsorted(pd.Timestamp(hi),side="right"))
+    for mult in [2.5,3.0,3.5]:
+        pm,_,_=run_hybrid_atr_chandelier(mult,aa,bb)
+        hybrid_atr_period_rows.append({"period":period,"exit_rule":f"ATR20 chandelier {mult:.1f}x","one_way_cost_pct":0.0,**pm})
+    pm,_,_=run_engine(hybrid_entry,hybrid_paired_exit,hybrid_strength,0.0,aa,bb)
+    hybrid_atr_period_rows.append({"period":period,"exit_rule":"Original paired crossover","one_way_cost_pct":0.0,**pm})
+hybrid_atr_period_df=pd.DataFrame(hybrid_atr_period_rows)
+hybrid_atr_period_df.to_csv("hybrid_vwma18_sma150_atr_chandelier_subperiods_zero_cost.csv",index=False)
+print("\\n=== ATR CHANDELIER SUBPERIODS: ZERO COST ===")
+print(hybrid_atr_period_df.to_string(index=False))
