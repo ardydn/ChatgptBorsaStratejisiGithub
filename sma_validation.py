@@ -1379,3 +1379,41 @@ shared_attr_df = pd.DataFrame(shared_attribution_rows)
 shared_attr_df.to_csv("crossover_shared_portfolio_stock_attribution.csv",index=False)
 print("\\n=== SHARED PORTFOLIO STOCK ATTRIBUTION (ZERO COST) ===")
 print(shared_attr_df.to_string(index=False))
+
+
+# ---------------- LEAVE-ONE-STOCK-OUT CONCENTRATION TEST (ZERO COST) ----------------
+# Re-run the shared 3-slot portfolio after removing each symbol in turn.
+# This tests whether a headline result depends excessively on one constituent.
+loo_rows = []
+for model_name, key in [
+    ("SMA18/SMA140",("SMA",18,"SMA",140)),
+    ("VWMA18/SMA150",("VWMA",18,"SMA",150)),
+    ("SMA18/SMA150",("SMA",18,"SMA",150)),
+]:
+    base_entry,base_exit,base_strength = broad_signals[key]
+    for excluded_j, excluded_symbol in enumerate(SYMBOLS):
+        ent = base_entry.copy()
+        ex = base_exit.copy()
+        ent[:,excluded_j] = False
+        ex[:,excluded_j] = False
+        met,_,_ = run_engine(ent,ex,base_strength,0.0)
+        loo_rows.append({
+            "model":model_name,
+            "excluded_symbol":excluded_symbol,
+            "one_way_cost_pct":0.0,
+            **met
+        })
+loo_df = pd.DataFrame(loo_rows)
+loo_df.to_csv("crossover_leave_one_stock_out.csv",index=False)
+print("\\n=== LEAVE-ONE-STOCK-OUT RESULTS (ZERO COST) ===")
+print(loo_df.to_string(index=False))
+print("\\n=== LEAVE-ONE-STOCK-OUT SUMMARY ===")
+print(loo_df.groupby("model").agg(
+    median_cagr=("cagr_pct","median"),
+    worst_cagr=("cagr_pct","min"),
+    best_cagr=("cagr_pct","max"),
+    median_drawdown=("max_drawdown_pct","median"),
+    worst_drawdown=("max_drawdown_pct","min"),
+    median_sharpe=("sharpe","median"),
+    min_final_capital=("final_capital","min")
+).to_string())
