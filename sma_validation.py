@@ -731,3 +731,49 @@ m1m2_period_df.to_csv("m1_m2_subperiod_results.csv",index=False)
 print("\\n=== M1/M2 FIXED SUBPERIOD ROBUSTNESS ===")
 print(m1m2_period_df.to_string(index=False))
 print("\\nCSV written: m1_m2_subperiod_results.csv")
+
+
+# ---------------- SMA 18/150: EXIT-RULE RESEARCH ----------------
+# Keep the exact SMA18/150 entry signal. Change ONLY the exit rule.
+# Signal is confirmed on close and executed at the following session open,
+# using run_engine's existing no-lookahead execution convention.
+sma18_line=C.rolling(18,min_periods=18).mean()
+sma50_line=C.rolling(50,min_periods=50).mean()
+ema20_line=C.ewm(span=20,adjust=False,min_periods=20).mean()
+bb_mid_line=C.rolling(20,min_periods=20).mean()
+atr20_line=tr.rolling(20,min_periods=20).mean()
+hh22=H.rolling(22,min_periods=22).max()
+exit_rules={
+    "Original SMA18 below SMA150": sma_x,
+    "Close below SMA18": (C<sma18_line).fillna(False).to_numpy(bool),
+    "Close below EMA20": (C<ema20_line).fillna(False).to_numpy(bool),
+    "Close below SMA50": (C<sma50_line).fillna(False).to_numpy(bool),
+    "Close below BB mid (SMA20)": (C<bb_mid_line).fillna(False).to_numpy(bool),
+    "Chandelier 22d high - 3ATR": (C<(hh22-3.0*atr20_line)).fillna(False).to_numpy(bool),
+    "Chandelier 22d high - 2.5ATR": (C<(hh22-2.5*atr20_line)).fillna(False).to_numpy(bool),
+}
+sma_exit_rows=[]
+sma_exit_trades=[]
+for exit_name,exit_arr in exit_rules.items():
+    for cost in [0.0015]:
+        met,nav,trades=run_engine(sma_e,exit_arr,sma_strength,cost)
+        closed=[x for x in trades if x.get("status")=="closed"]
+        durations=[x["sessions"] for x in closed]
+        returns=[x["return_pct"] for x in closed]
+        met.update({
+            "closed_trades":len(closed),
+            "avg_closed_holding_sessions":float(np.mean(durations)) if durations else np.nan,
+            "median_closed_holding_sessions":float(np.median(durations)) if durations else np.nan,
+            "max_closed_holding_sessions":int(max(durations)) if durations else np.nan,
+            "closed_win_rate_pct":float(np.mean(np.array(returns)>0)*100) if returns else np.nan,
+            "closed_profit_factor":float(sum(x for x in returns if x>0)/abs(sum(x for x in returns if x<0))) if any(x<0 for x in returns) else np.nan
+        })
+        sma_exit_rows.append({"exit_rule":exit_name,"one_way_cost_pct":cost*100,**met})
+        for x in trades:
+            sma_exit_trades.append({"exit_rule":exit_name,**x})
+sma_exit_df=pd.DataFrame(sma_exit_rows).sort_values(["sharpe","cagr_pct"],ascending=False)
+sma_exit_df.to_csv("sma_18_150_exit_comparison.csv",index=False)
+pd.DataFrame(sma_exit_trades).to_csv("sma_18_150_exit_trades.csv",index=False)
+print("\\n=== SMA 18/150 EXIT-RULE COMPARISON ===")
+print(sma_exit_df.to_string(index=False))
+print("\\nCSV written: sma_18_150_exit_comparison.csv and sma_18_150_exit_trades.csv")
