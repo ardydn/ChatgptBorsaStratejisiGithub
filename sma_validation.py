@@ -1162,23 +1162,7 @@ broad_df.to_csv("broad_crossover_parameter_grid.csv", index=False)
 print("\\n=== BROAD GRID TOP 25 (RISK-ADJUSTED SCORE) ===")
 print(broad_df.head(25).to_string(index=False))
 
-# Cost stress test only on the ten highest robust-score candidates and the fixed hybrid.
-stress_rows = []
-stress_candidates = []
-for _, row in broad_df.head(10).iterrows():
-    key = (row["fast_type"],int(row["fast_period"]),row["slow_type"],int(row["slow_period"]))
-    stress_candidates.append((row["model"],broad_signals[key]))
-hybrid_key = ("VWMA",18,"SMA",150)
-if hybrid_key in broad_signals:
-    stress_candidates.append(("VWMA18/SMA150 fixed baseline",broad_signals[hybrid_key]))
-for label, (ent, ex, strength_arr) in stress_candidates:
-    for cost in [0.0,0.0,0.0]:
-        met,_,_ = run_engine(ent,ex,strength_arr,cost)
-        stress_rows.append({"model":label,"one_way_cost_pct":cost*100,**met})
-stress_df = pd.DataFrame(stress_rows)
-stress_df.to_csv("broad_crossover_cost_stress.csv",index=False)
-print("\\n=== BROAD GRID COST STRESS ===")
-print(stress_df.to_string(index=False))
+# No transaction-cost sensitivity is run: all research in this section is zero-cost.
 
 # Chronological walk-forward. Training candidates ranked only by the robust score.
 # Test runs begin flat with the same starting capital; indicator values retain
@@ -1265,6 +1249,7 @@ def run_single_stock(entry_vec, exit_vec, j, start_i, end_i):
     buy_i = None
     nav_values = []
     trade_list = []
+    held_days = 0
     for t in range(start_i, end_i):
         if t > start_i and qty > 0 and bool(exit_vec[t-1]):
             op = O_np[t,j]
@@ -1291,6 +1276,8 @@ def run_single_stock(entry_vec, exit_vec, j, start_i, end_i):
         close = C_np[t,j]
         equity = cash + (qty*close if np.isfinite(close) and close > 0 else 0.0)
         nav_values.append(equity)
+        if qty > 0:
+            held_days += 1
     if qty > 0:
         close = C_np[end_i-1,j]
         if np.isfinite(close) and close > 0:
@@ -1319,7 +1306,7 @@ def run_single_stock(entry_vec, exit_vec, j, start_i, end_i):
         "avg_trade_return_pct":float(np.mean(rets)) if rets else np.nan,
         "median_trade_return_pct":float(np.median(rets)) if rets else np.nan,
         "avg_holding_sessions":float(np.mean(durations)) if durations else np.nan,
-        "exposure_pct":float((nav_series != INITIAL).mean()*100)
+        "exposure_pct":float(held_days/len(nav_series)*100)
     }
     return metrics, trade_list
 
