@@ -424,7 +424,7 @@ def run_original_portfolio(cost=0.0015, start=0, end=None):
             if t>start and ORIG_M1[t-1,j]:
                 tgt=ORIG_TARGET[t-1,j]
                 if np.isfinite(tgt) and H_np[t,j]<tgt and np.isfinite(BB_UP[t,j]) and C_np[t,j]<BB_UP[t,j]:
-                    pending[j]={"limit":C_np[t,j],"target":tgt,"age":0,"m1_i":t-1,"m2_i":t}
+                    pending[j]={"limit":C_np[t,j],"target":tgt,"age":0,"m1_i":t-1,"m2_i":t,"strength":ORIG_STRENGTH[t-1,j]}
         # 5) Mark portfolio to market at close.
         equity=cash
         for j,p in positions.items():
