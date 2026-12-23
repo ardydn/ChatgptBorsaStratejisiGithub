@@ -787,6 +787,123 @@ print("\\nCSV written: sma_18_150_exit_comparison.csv and sma_18_150_exit_trades
 
 
 
+
+# ---------------- SMA_VWMA CROSSOVER FAMILY RESEARCH ----------------
+# Compare SMA, VWMA and mixed fast/slow averages under identical portfolio rules.
+# VWMA = rolling sum(close*volume) / rolling sum(volume). Volume is taken from
+# the same adjusted-price history source as OHLC; coverage is reported below.
+vol_positive=V.where(V>0)
+volume_coverage=float(vol_positive.notna().sum().sum()/max(V.size,1)*100)
+volume_zero_pct=float((V.fillna(0)<=0).sum().sum()/max(V.size,1)*100)
+print(f"\\nVOLUME COVERAGE: positive observations={volume_coverage:.2f}% | zero/missing={volume_zero_pct:.2f}%")
+_ma_cache={}
+def get_ma(kind,period):
+    key=(kind,period)
+    if key in _ma_cache: return _ma_cache[key]
+    if kind=="SMA":
+        line=C.rolling(period,min_periods=period).mean()
+    elif kind=="VWMA":
+        numerator=(C*vol_positive).rolling(period,min_periods=period).sum()
+        denominator=vol_positive.rolling(period,min_periods=period).sum()
+        line=numerator/denominator.replace(0,np.nan)
+    else:
+        raise ValueError(kind)
+    _ma_cache[key]=line
+    return line
+
+# Compact, predeclared neighborhood around the user's 18/150 baseline.
+fast_periods=[15,18,21]
+slow_periods=[125,150,175]
+ma_types=["SMA","VWMA"]
+bb20_mid=C.rolling(20,min_periods=20).mean()
+bb20_std=C.rolling(20,min_periods=20).std(ddof=0)
+bb20_up=bb20_mid+2*bb20_std
+bb20_lo=bb20_mid-2*bb20_std
+sma50_ref=C.rolling(50,min_periods=50).mean()
+exit_library={
+    "paired_average_cross":None,
+    "close_below_SMA50":(C<sma50_ref).fillna(False).to_numpy(bool),
+    "BB_lower_close_cross":((C<bb20_lo)&(C.shift(1)>=bb20_lo.shift(1))).fillna(False).to_numpy(bool),
+    "BB_upper_close_cross":((C<bb20_up)&(C.shift(1)>=bb20_up.shift(1))).fillna(False).to_numpy(bool),
+}
+ma_rows=[]; ma_trades=[]; ma_signal_cache={}
+for fast_kind in ma_types:
+  for slow_kind in ma_types:
+    for fast_n in fast_periods:
+      for slow_n in slow_periods:
+        if fast_n>=slow_n: continue
+        fast_line=get_ma(fast_kind,fast_n)
+        slow_line=get_ma(slow_kind,slow_n)
+        entry_arr=((fast_line>slow_line)&(fast_line.shift(1)<=slow_line.shift(1))).fillna(False).to_numpy(bool)
+        paired_exit=((fast_line<slow_line)&(fast_line.shift(1)>=slow_line.shift(1))).fillna(False).to_numpy(bool)
+        strength_arr=((fast_line-slow_line)/C).replace([np.inf,-np.inf],np.nan).fillna(-999).to_numpy(float)
+        model=f"{fast_kind}{fast_n}/{slow_kind}{slow_n}"
+        ma_signal_cache[model]=(entry_arr,paired_exit,strength_arr)
+        for exit_name,exit_arr in exit_library.items():
+            actual_exit=paired_exit if exit_arr is None else exit_arr
+            metrics,nav,trades=run_engine(entry_arr,actual_exit,strength_arr,0.0015)
+            closed=[x for x in trades if x.get("status")=="closed"]
+            durations=[x["sessions"] for x in closed]
+            returns=[x["return_pct"] for x in closed]
+            metrics.update({
+                "closed_trades":len(closed),
+                "avg_holding_sessions":float(np.mean(durations)) if durations else np.nan,
+                "median_holding_sessions":float(np.median(durations)) if durations else np.nan,
+                "max_holding_sessions":int(max(durations)) if durations else np.nan,
+                "closed_win_rate_pct":float(np.mean(np.array(returns)>0)*100) if returns else np.nan,
+                "profit_factor":float(sum(x for x in returns if x>0)/abs(sum(x for x in returns if x<0))) if any(x<0 for x in returns) else np.nan
+            })
+            ma_rows.append({"model":model,"fast_type":fast_kind,"slow_type":slow_kind,
+                "fast_period":fast_n,"slow_period":slow_n,"exit_rule":exit_name,
+                "one_way_cost_pct":0.15,**metrics})
+            for trade in trades:
+                ma_trades.append({"model":model,"exit_rule":exit_name,**trade})
+ma_df=pd.DataFrame(ma_rows)
+ma_df.to_csv("sma_vwma_crossover_results.csv",index=False)
+pd.DataFrame(ma_trades).to_csv("sma_vwma_crossover_trades.csv",index=False)
+print("\\n=== SMA/VWMA CROSSOVER FAMILY: TOP BY CAGR ===")
+print(ma_df.sort_values(["cagr_pct","sharpe"],ascending=False).head(20).to_string(index=False))
+print("\\n=== SMA18/150 AND VWMA18/150 COMPARISON ===")
+print(ma_df[ma_df["model"].isin(["SMA18/SMA150","VWMA18/VWMA150","VWMA18/SMA150","SMA18/VWMA150"])].sort_values(["model","cagr_pct"],ascending=[True,False]).to_string(index=False))
+
+# Chronological walk-forward: choose on training CAGR, evaluate only on the
+# subsequent test period. Include fixed SMA18/SMA150 as a non-optimized anchor.
+wf_ma_rows=[]
+for fold,train_end,test_start,test_end in [
+    ("Train 2010-2015 / Test 2016-2020","2016-01-01","2016-01-01","2021-01-01"),
+    ("Train 2010-2020 / Test 2021-2026","2021-01-01","2021-01-01",END)
+]:
+    train_b=int(dates.searchsorted(pd.Timestamp(train_end)))
+    test_a=int(dates.searchsorted(pd.Timestamp(test_start)))
+    test_b=int(dates.searchsorted(pd.Timestamp(test_end),side="right"))
+    train_candidates=[]
+    for model,(ent,paired,strength_arr) in ma_signal_cache.items():
+        # Select both MA pair and exit rule using training data only.
+        for exit_name,exit_arr in exit_library.items():
+            ex=paired if exit_arr is None else exit_arr
+            tm,_,_=run_engine(ent,ex,strength_arr,0.0015,0,train_b)
+            train_candidates.append((tm["cagr_pct"],model,exit_name,ent,ex,strength_arr,tm))
+    best=max(train_candidates,key=lambda z:z[0])
+    bm,_,bt=run_engine(best[3],best[4],best[5],0.0015,test_a,test_b)
+    wf_ma_rows.append({"fold":fold,"selection":"Train-selected SMA/VWMA family",
+        "selected_model":best[1],"selected_exit":best[2],
+        "train_cagr_pct":best[0],"test_cagr_pct":bm["cagr_pct"],
+        "test_max_drawdown_pct":bm["max_drawdown_pct"],"test_sharpe":bm["sharpe"],
+        "test_trades":bm["trades_including_open_mark"]})
+    fixed=ma_signal_cache["SMA18/SMA150"]
+    fm,_,_=run_engine(fixed[0],fixed[1],fixed[2],0.0015,test_a,test_b)
+    wf_ma_rows.append({"fold":fold,"selection":"Fixed SMA18/150 baseline",
+        "selected_model":"SMA18/SMA150","selected_exit":"paired_average_cross",
+        "train_cagr_pct":np.nan,"test_cagr_pct":fm["cagr_pct"],
+        "test_max_drawdown_pct":fm["max_drawdown_pct"],"test_sharpe":fm["sharpe"],
+        "test_trades":fm["trades_including_open_mark"]})
+wf_ma_df=pd.DataFrame(wf_ma_rows)
+wf_ma_df.to_csv("sma_vwma_walkforward_results.csv",index=False)
+print("\\n=== SMA/VWMA WALK-FORWARD ===")
+print(wf_ma_df.to_string(index=False))
+print("\\nCSV written: sma_vwma_crossover_results.csv, sma_vwma_crossover_trades.csv, sma_vwma_walkforward_results.csv")
+
+
 # ---------------- SMA18/150 BOLLINGER EXIT RESEARCH ----------------
 # Keep SMA18/150 entry fixed. Compare distinct Bollinger-based exit signals.
 # All close/high signals are confirmed at t-1 and filled at t open.
