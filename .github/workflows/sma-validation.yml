@@ -2,6 +2,10 @@ name: BIST SMA validation
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "sma_validation.py"
+      - ".github/workflows/sma-validation.yml"
 
 permissions:
   contents: read
@@ -27,5 +31,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sma-validation-results
-          path: sma_validation_results.csv
+          path: |
+            sma_validation_results.csv
+            sma_walkforward_results.csv
           if-no-files-found: error
