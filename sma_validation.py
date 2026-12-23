@@ -741,7 +741,13 @@ sma18_line=C.rolling(18,min_periods=18).mean()
 sma50_line=C.rolling(50,min_periods=50).mean()
 ema20_line=C.ewm(span=20,adjust=False,min_periods=20).mean()
 bb_mid_line=C.rolling(20,min_periods=20).mean()
-atr20_line=tr.rolling(20,min_periods=20).mean()
+_prev_close=C.shift(1)
+_trange_exit=pd.DataFrame(np.maximum.reduce([
+    (H-L).to_numpy(float),
+    (H-_prev_close).abs().to_numpy(float),
+    (L-_prev_close).abs().to_numpy(float)
+]),index=dates,columns=SYMBOLS)
+atr20_line=_trange_exit.rolling(20,min_periods=20).mean()
 hh22=H.rolling(22,min_periods=22).max()
 exit_rules={
     "Original SMA18 below SMA150": sma_x,
