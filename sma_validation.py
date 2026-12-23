@@ -318,3 +318,185 @@ atr_results=pd.DataFrame(atr_rows)
 atr_results.to_csv("atr_sizing_results.csv",index=False)
 print("\\n=== ATR POSITION SIZING EXPERIMENT ===")
 print(atr_results.to_string(index=False))
+
+
+# ---------------- FAIR PORTFOLIO COMPARISON: ORIGINAL M1/M2 vs SMA18/150 ----------------
+# Original rules are ported from notebook cells 02-03 without changing thresholds:
+# RSI14 crosses up 30; M1 bullish candle + volume > SMA20; M2 next session;
+# M2 high below M1 close+2*ATR14 and M2 close below upper BB(20,2);
+# place M2-close limit for 3 sessions; cancel if ATR target trades first or
+# upper BB falls to/below limit; exit at min(ATR target, current upper BB).
+# Portfolio adaptation: shared 100k, max 3 positions, one-third equity per slot.
+# All signals use completed daily bars; fills use subsequent daily OHLC only.
+
+H = matrix("high")
+L = matrix("low")
+V = matrix("volume") if "volume" in frames[SYMBOLS[0]].columns else pd.DataFrame(
+    {s: pd.to_numeric(frames[s].reindex(dates)["volume"], errors="coerce") for s in SYMBOLS},
+    index=dates
+)
+H_np, L_np, V_np = H.to_numpy(float), L.to_numpy(float), V.to_numpy(float)
+
+def wilder(series, period):
+    return series.ewm(alpha=1/period, min_periods=period, adjust=False).mean()
+
+def original_signal_arrays():
+    rsi = pd.DataFrame(index=dates, columns=SYMBOLS, dtype=float)
+    atr = pd.DataFrame(index=dates, columns=SYMBOLS, dtype=float)
+    volma = V.rolling(20, min_periods=20).mean()
+    bbmid = C.rolling(20, min_periods=20).mean()
+    bbstd = C.rolling(20, min_periods=20).std(ddof=0)
+    bbup = bbmid + 2.0*bbstd
+    m1 = np.zeros((T,N), dtype=bool)
+    target = np.full((T,N), np.nan)
+    for j,sym in enumerate(SYMBOLS):
+        close = C[sym]
+        delta = close.diff()
+        gain = wilder(delta.clip(lower=0),14)
+        loss = wilder(-delta.clip(upper=0),14)
+        rs = gain/loss.replace(0,np.nan)
+        rr = 100-100/(1+rs)
+        rr = rr.mask((loss==0)&(gain>0),100).mask((gain==0)&(loss>0),0)
+        prevclose = close.shift(1)
+        tr = pd.concat([(H[sym]-L[sym]),(H[sym]-prevclose).abs(),(L[sym]-prevclose).abs()],axis=1).max(axis=1)
+        aa = wilder(tr,14)
+        rsi[sym], atr[sym] = rr,aa
+        cross = (rr.shift(1)<30)&(rr>=30)
+        m1[:,j] = (cross & (C[sym]>=O[sym]) & (V[sym]>volma[sym]) & aa.notna()).fillna(False).to_numpy(bool)
+        target[:,j] = (close+2.0*aa).to_numpy(float)
+    return m1,target,bbup.to_numpy(float)
+
+ORIG_M1, ORIG_TARGET, BB_UP = original_signal_arrays()
+
+def run_original_portfolio(cost=0.0015, start=0, end=None):
+    if end is None: end=T
+    cash=float(INITIAL); positions={}; pending={}
+    nav=[]; trade_rows=[]; counts=[]; exposure=0
+    for t in range(start,end):
+        # 1) Existing positions: exit checks use today's completed OHLC.
+        for j in list(positions):
+            p=positions[j]
+            if t>p["entry_i"] and np.isfinite(BB_UP[t,j]):
+                level=min(p["target"],BB_UP[t,j])
+                exit_price=None
+                if O_np[t,j]>=level: exit_price=O_np[t,j]
+                elif H_np[t,j]>=level: exit_price=level
+                if exit_price is not None:
+                    cash += p["qty"]*exit_price*(1-cost)
+                    trade_rows.append({"symbol":SYMBOLS[j],"entry_date":str(dates[p["entry_i"]].date()),
+                        "exit_date":str(dates[t].date()),"return_pct":(exit_price/p["buy"]-1)*100,
+                        "holding_days":t-p["entry_i"],"status":"closed"})
+                    del positions[j]
+        # 2) Pending orders: cancellation checks precede fill, as original notebook.
+        filled_today=[]
+        for j in list(pending):
+            q=pending[j]
+            q["age"] += 1
+            if H_np[t,j]>=q["target"]:
+                del pending[j]; continue
+            if np.isfinite(BB_UP[t,j]) and BB_UP[t,j]<=q["limit"]:
+                del pending[j]; continue
+            fill=None
+            if O_np[t,j]<=q["limit"]: fill=O_np[t,j]
+            elif L_np[t,j]<=q["limit"]: fill=q["limit"]
+            if fill is not None:
+                filled_today.append((j,fill,q))
+                del pending[j]
+            elif q["age"]>=3:
+                del pending[j]
+        # 3) Allocate to fills, respecting 3 concurrent slots.
+        for j,fill,q in sorted(filled_today,key=lambda x:x[0]):
+            if j in positions or len(positions)>=MAX_POS: continue
+            equity_now=cash+sum(x["qty"]*C_np[t,k] for k,x in positions.items() if np.isfinite(C_np[t,k]))
+            allocation=min(cash,equity_now/MAX_POS)
+            if allocation<=0: continue
+            qty=allocation*(1-cost)/fill
+            cash-=allocation
+            positions[j]={"qty":qty,"buy":fill,"entry_i":t,"target":q["target"],
+                          "m1_i":q["m1_i"],"m2_i":q["m2_i"]}
+        # 4) M1 signals at today's close create an M2 check for next session.
+        # M2 is evaluated now only from the immediately preceding day's M1.
+        # If no order is already pending for this symbol, evaluate M2.
+        for j in range(N):
+            if j in positions or j in pending: continue
+            if t>start and ORIG_M1[t-1,j]:
+                tgt=ORIG_TARGET[t-1,j]
+                if np.isfinite(tgt) and H_np[t,j]<tgt and np.isfinite(BB_UP[t,j]) and C_np[t,j]<BB_UP[t,j]:
+                    pending[j]={"limit":C_np[t,j],"target":tgt,"age":0,"m1_i":t-1,"m2_i":t}
+        # 5) Mark portfolio to market at close.
+        equity=cash
+        for j,p in positions.items():
+            mark=C_np[t,j]
+            if np.isfinite(mark) and mark>0: equity+=p["qty"]*mark
+        nav.append(equity); counts.append(len(positions))
+        if positions: exposure+=1
+    # Open positions marked to final close, not force-sold.
+    for j,p in positions.items():
+        last=C_np[end-1,j]
+        if np.isfinite(last) and last>0:
+            trade_rows.append({"symbol":SYMBOLS[j],"entry_date":str(dates[p["entry_i"]].date()),
+                "exit_date":str(dates[end-1].date()),"return_pct":(last/p["buy"]-1)*100,
+                "holding_days":end-1-p["entry_i"],"status":"open_marked"})
+    s=pd.Series(nav,index=dates[start:end],dtype=float)
+    d=s.pct_change().dropna()
+    years=max((s.index[-1]-s.index[0]).days/365.25,1/365.25)
+    dd=(s/s.cummax()-1).min()*100
+    sh=d.mean()/d.std()*np.sqrt(252) if len(d)>1 and d.std()>0 else np.nan
+    downside=d[d<0].std()
+    so=d.mean()/downside*np.sqrt(252) if len(d)>1 and downside>0 else np.nan
+    m={"final_capital":float(s.iloc[-1]),"cagr_pct":float(((s.iloc[-1]/INITIAL)**(1/years)-1)*100),
+       "max_drawdown_pct":float(dd),"sharpe":float(sh),"sortino":float(so),
+       "trades":len(trade_rows),"closed_trades":sum(x["status"]=="closed" for x in trade_rows),
+       "win_rate_pct":float(np.mean([x["return_pct"]>0 for x in trade_rows])*100) if trade_rows else np.nan,
+       "exposure_pct":float(exposure/len(s)*100),"avg_positions":float(np.mean(counts)),
+       "pending_at_end":len(pending)}
+    return m,s,trade_rows
+
+def run_buyhold_portfolio(cost=0.0015,start=0,end=None):
+    if end is None: end=T
+    cash=INITIAL
+    first=O_np[start]
+    valid=[j for j in range(N) if np.isfinite(first[j]) and first[j]>0]
+    alloc=INITIAL/len(valid)
+    pos={j:alloc*(1-cost)/first[j] for j in valid}
+    cash-=alloc*len(valid)
+    vals=[]
+    for t in range(start,end):
+        equity=cash
+        for j,q in pos.items():
+            px=C_np[t,j]
+            if np.isfinite(px) and px>0: equity+=q*px
+        vals.append(equity)
+    s=pd.Series(vals,index=dates[start:end],dtype=float)
+    d=s.pct_change().dropna()
+    years=max((s.index[-1]-s.index[0]).days/365.25,1/365.25)
+    m={"final_capital":float(s.iloc[-1]),"cagr_pct":float(((s.iloc[-1]/INITIAL)**(1/years)-1)*100),
+       "max_drawdown_pct":float((s/s.cummax()-1).min()*100),
+       "sharpe":float(d.mean()/d.std()*np.sqrt(252)) if len(d)>1 and d.std()>0 else np.nan,
+       "sortino":float(d.mean()/d[d<0].std()*np.sqrt(252)) if len(d)>1 and d[d<0].std()>0 else np.nan,
+       "trades":len(valid),"closed_trades":0,"win_rate_pct":np.nan,"exposure_pct":100.0,
+       "avg_positions":float(len(valid)),"pending_at_end":0}
+    return m,s
+
+# Full sample and chronological subperiods. SMA and original system use same
+# shared capital, three slots, 0.15% one-way transaction cost and daily marks.
+sma_e,sma_x,sma_strength=make_signal(18,150)
+periods=[("Full 2010-2026","2010-01-01",END),
+         ("2010-2015","2010-01-01","2016-01-01"),
+         ("2016-2020","2016-01-01","2021-01-01"),
+         ("2021-2026","2021-01-01",END)]
+fair_rows=[]
+for label,lo,hi in periods:
+    a=int(dates.searchsorted(pd.Timestamp(lo)))
+    b=int(dates.searchsorted(pd.Timestamp(hi),side="left"))
+    if b-a<30: continue
+    om,onav,otr=run_original_portfolio(0.0015,a,b)
+    sm,snav,strades=run_engine(sma_e,sma_x,sma_strength,0.0015,a,b)
+    bm,bnav=run_buyhold_portfolio(0.0015,a,b)
+    for model,metrics in [("Original RSI-M1-M2",om),("SMA 18/150",sm),("Equal-weight buy&hold",bm)]:
+        fair_rows.append({"period":label,"model":model,**metrics})
+fair_df=pd.DataFrame(fair_rows)
+fair_df.to_csv("fair_strategy_comparison.csv",index=False)
+print("\n=== FAIR PORTFOLIO COMPARISON (0.15% ONE-WAY COST) ===")
+print(fair_df.to_string(index=False))
+print("\nCSV written: fair_strategy_comparison.csv")
