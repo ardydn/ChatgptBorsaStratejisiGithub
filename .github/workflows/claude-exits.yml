@@ -1,0 +1,25 @@
+name: Claude exits
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["research/exits.py", ".github/workflows/claude-exits.yml"]
+permissions:
+  contents: write
+jobs:
+  exits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install borsapy==0.6.0 pandas numpy
+      - run: python research/exits.py
+      - name: Commit results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add research/results
+          git commit -m "Exit results" && git pull --rebase && git push
