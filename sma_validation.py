@@ -1417,3 +1417,32 @@ print(loo_df.groupby("model").agg(
     median_sharpe=("sharpe","median"),
     min_final_capital=("final_capital","min")
 ).to_string())
+
+
+# ---------------- FIXED-PARAMETER SUBPERIOD COMPARISON (ZERO COST) ----------------
+# Unlike training-selected walk-forward winners, these exact parameter sets are
+# held fixed across every period to directly compare the two finalists.
+fixed_period_rows = []
+fixed_period_models = [
+    ("SMA18/SMA140",("SMA",18,"SMA",140)),
+    ("VWMA18/SMA150",("VWMA",18,"SMA",150)),
+    ("SMA18/SMA150",("SMA",18,"SMA",150)),
+]
+for period_name, lo, hi in [
+    ("2010-2015","2010-01-01","2016-01-01"),
+    ("2016-2020","2016-01-01","2021-01-01"),
+    ("2021-2026","2021-01-01",END),
+]:
+    a = int(dates.searchsorted(pd.Timestamp(lo)))
+    b = int(dates.searchsorted(pd.Timestamp(hi),side="right"))
+    for model_name,key in fixed_period_models:
+        ent,ex,strength_arr = broad_signals[key]
+        met,_,_ = run_engine(ent,ex,strength_arr,0.0,a,b)
+        fixed_period_rows.append({
+            "period":period_name,"model":model_name,
+            "one_way_cost_pct":0.0,**met
+        })
+fixed_period_df = pd.DataFrame(fixed_period_rows)
+fixed_period_df.to_csv("crossover_fixed_parameter_subperiods.csv",index=False)
+print("\\n=== FIXED PARAMETER SUBPERIOD COMPARISON (ZERO COST) ===")
+print(fixed_period_df.to_string(index=False))
