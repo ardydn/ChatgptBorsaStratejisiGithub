@@ -99,7 +99,7 @@ with sync_playwright() as p:
                 headers:{'Content-Type':'application/json','Accept':'application/json'},
                 body:JSON.stringify(body), signal:AbortSignal.timeout(15000)});
               return {status:response.status, text:(await response.text()).slice(0,5000000)};
-            }""", {"url":KAP_URL,"body":body}, timeout=20000)
+            }""", {"url":KAP_URL,"body":body})
             if result["status"] != 200:
                 raise RuntimeError("KAP HTTP " + str(result["status"]))
             payload = json.loads(result["text"])
