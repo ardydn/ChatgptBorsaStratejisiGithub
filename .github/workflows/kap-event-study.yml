@@ -1,0 +1,38 @@
+name: KAP Event Study
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "kap_event_study.py"
+      - ".github/workflows/kap-event-study.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install borsapy==0.6.0 pandas numpy requests playwright
+          python -m playwright install --with-deps chromium
+      - name: Fetch KAP disclosures and match trade events
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+        run: python kap_event_study.py
+      - name: Upload event-study results
+        uses: actions/upload-artifact@v4
+        with:
+          name: kap-event-study-results
+          path: kap_event_study_output/
+          if-no-files-found: error
