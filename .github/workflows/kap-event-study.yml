@@ -2,10 +2,6 @@ name: KAP Event Study
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "kap_event_study.py"
-      - ".github/workflows/kap-event-study.yml"
 
 permissions:
   contents: read
