@@ -2,6 +2,10 @@ name: Focused KAP Crash Investigation
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'kap_crash_study.py'
+      - '.github/workflows/focused-kap-crash-study.yml'
 
 permissions:
   contents: read
