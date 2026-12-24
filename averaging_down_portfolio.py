@@ -141,7 +141,7 @@ def simulate(monthly_add, label):
             add_today=False
             # Fixed additional 50,000 TL at -10% from original first fill, only if cash is available.
             trigger=p["entry"]*0.90
-            if not p["added"] and i>p["entry_i"] and lo<=trigger and cash>=ADD_CASH and trigger>=p["stop"]:
+            if not p["added"] and i>p["entry_i"] and lo<=trigger and cash>=ADD_CASH and trigger>=p["stop"] and op>=p["stop"]:
                 fill=op if op<trigger else trigger
                 add_qty=float(np.floor(ADD_CASH/fill))
                 add_spend=add_qty*fill
