@@ -150,6 +150,16 @@ with sync_playwright() as p:
                 merged = dict(basic)
                 for k, v in detail.items():
                     merged.setdefault(k, v)
+
+                # KAP's list endpoint can return market-wide rows even when
+                # stockCodes is supplied. Enforce an exact issuer filter locally.
+                raw_codes = (basic.get("stockCode") or basic.get("stockCodes") or
+                             detail.get("stockCode") or detail.get("stockCodes") or "")
+                code_text = str(raw_codes).upper().replace(";", ",").replace("|", ",")
+                code_tokens = {x.strip() for x in code_text.replace("/", ",").split(",") if x.strip()}
+                if ticker.upper() not in code_tokens:
+                    continue
+
                 title = str(merged.get("title") or merged.get("disclosureTitle") or merged.get("subject") or "")
                 summary = str(merged.get("summary") or merged.get("disclosureSummary") or "")
                 pub = merged.get("publishDate") or merged.get("publish_date") or ""
@@ -210,6 +220,7 @@ summary = {
  "kap_failed":int((~status_df.ok).sum()) if len(status_df) else 0,
  "disclosure_count":int(len(events)),
  "matched_disclosure_count":int(len(match_df)),
+ "issuer_filter":"Exact stockCode/stockCodes token match applied client-side",
  "classification_warning":"Keyword matches are leads for manual verification, not proof of causation. Disclosures after the worst-low date are excluded. Corporate actions and adjusted/unadjusted price effects require separate validation."
 }
 with open(f"{OUT}/summary.json","w",encoding="utf-8") as f:
