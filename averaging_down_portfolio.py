@@ -121,11 +121,13 @@ def simulate(monthly_add, label):
             nav=cash+sum(p["qty"]*C.at[dates[i-1],p["symbol"]] for p in positions.values()) if i>0 else cash
             budget=nav/2.0
             if cash+1e-8<budget: continue
-            qty=budget/px
-            cash-=budget
+            qty=float(np.floor(budget/px))
+            spend=qty*px
+            if qty < 1 or spend > cash+1e-8: continue
+            cash-=spend
             slot=next(k for k in range(MAX_POSITIONS) if k not in positions)
             a=item["atr"]
-            positions[slot]={"symbol":s,"entry":px,"qty":qty,"invested":budget,
+            positions[slot]={"symbol":s,"entry":px,"qty":qty,"invested":spend,
                 "entry_i":i,"entry_atr":a,"highwater":px,
                 "stop":max(px*(1-HARD_STOP),px-ATR_MULT*a),"added":False,
                 "add_pending":False,"add_date_i":-1}
@@ -139,10 +141,13 @@ def simulate(monthly_add, label):
             trigger=p["entry"]*0.90
             if not p["added"] and i>p["entry_i"] and lo<=trigger and cash>=ADD_CASH:
                 fill=op if op<trigger else trigger
-                p["qty"]+=ADD_CASH/fill
-                p["invested"]+=ADD_CASH
-                cash-=ADD_CASH
-                p["added"]=True
+                add_qty=float(np.floor(ADD_CASH/fill))
+                add_spend=add_qty*fill
+                if add_qty > 0 and add_spend <= cash+1e-8:
+                    p["qty"]+=add_qty
+                    p["invested"]+=add_spend
+                    cash-=add_spend
+                    p["added"]=True
                 p["add_fill"]=fill
                 p["add_date_i"]=i
                 add_today=True
