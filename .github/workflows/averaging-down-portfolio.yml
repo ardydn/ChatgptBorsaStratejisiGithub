@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "averaging_down_portfolio.py"
+      - "comparable_exit_comparison.py"
       - ".github/workflows/averaging-down-portfolio.yml"
 
 permissions:
@@ -25,6 +26,8 @@ jobs:
           pip install borsapy==0.6.0 pandas numpy
       - name: Run zero-cost portfolio comparison
         run: python averaging_down_portfolio.py
+      - name: Run apples-to-apples exit comparison
+        run: python comparable_exit_comparison.py
       - name: Upload results
         uses: actions/upload-artifact@v4
         with:
@@ -33,4 +36,7 @@ jobs:
             bist100_2026_summary.csv
             bist100_2026_trades.csv
             bist100_2026_equity_curves.csv
+            exit_comparison_summary.csv
+            exit_comparison_trades.csv
+            exit_comparison_equity_curves.csv
           if-no-files-found: error
