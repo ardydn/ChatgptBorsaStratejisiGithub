@@ -5,7 +5,7 @@ import pandas as pd
 import borsapy as bp
 
 # 2026 BIST100 portfolio test. Zero commissions, zero dividends.
-START, END = "2026-01-01", "2026-12-23"
+START, END = "2026-01-01", "2026-12-25"  # end is exclusive; includes Dec 24
 INITIAL_CAPITAL = 100000.0
 MONTHLY_CONTRIBUTION = 50000.0
 ADD_CASH = 50000.0
@@ -23,12 +23,24 @@ Q4_REMOVED = """BALSU BSOKE DAPGM DSTKF EFOR ESEN EUPWR GENIL GESAN GRTHO GSRAY 
 # Reverse the known Jan-Mar changes from the Oct-Dec universe to reconstruct the Jan-Sep set.
 Q1 = sorted((set(Q4) - set(Q4_ADDED) | set(Q4_REMOVED)) - {"IZENR","KLRHO","QUAGR"} | {"BINHO","CLEBI","IEYHO"})
 Q4 = sorted(set(Q4))
-UNIVERSE = sorted(set(Q1) | set(Q4))
 
-# Membership dates use the published Q1 and Q4 lists. Q2/Q3 interim changes,
-# if any, are not independently reconstructed in this version and are disclosed in output.
+# Official BIST100 periodic changes for Q2 and Q3 2026.
+Q2_ADDED = {"CVKMD","EUREN","PAHOL","PSGYO","SARKY"}
+Q2_REMOVED = {"EGEEN","KCAER","TSPOR","TTRAK","YEOTK"}
+Q3_ADDED = {"ESEN","IEYHO","ODINE"}
+Q3_REMOVED = {"AGHOL","TABGD","TUREX"}
+Q2 = (set(Q1) - Q2_REMOVED) | Q2_ADDED
+Q3 = (Q2 - Q3_REMOVED) | Q3_ADDED
+UNIVERSE = sorted(set(Q1) | Q2 | Q3 | set(Q4))
+
 def active_symbols(date):
-    return set(Q1 if date < pd.Timestamp("2026-10-01") else Q4)
+    if date < pd.Timestamp("2026-04-01"):
+        return set(Q1)
+    if date < pd.Timestamp("2026-07-01"):
+        return Q2
+    if date < pd.Timestamp("2026-10-01"):
+        return Q3
+    return set(Q4)
 
 frames = {}
 for symbol in UNIVERSE:
@@ -191,15 +203,22 @@ def simulate(monthly_add, label):
     curve=pd.DataFrame(nav_rows).set_index("date")
     final_equity=float(curve.equity.iloc[-1])
     profit=final_equity-contribution_total
+    external_flow = curve["contributed_capital"].diff().fillna(0.0)
+    prev_equity = curve["equity"].shift(1)
+    daily_twr = ((curve["equity"] - prev_equity - external_flow) / prev_equity).replace([np.inf,-np.inf],np.nan).fillna(0.0)
+    twr_index = (1.0 + daily_twr).cumprod()
+    twr_drawdown = twr_index / twr_index.cummax() - 1.0
     summary={"scenario":label,"universe_symbols_downloaded":len(frames),
         "starting_capital":INITIAL_CAPITAL,"monthly_contribution":MONTHLY_CONTRIBUTION if monthly_add else 0,
         "total_contributed":contribution_total,"final_equity":final_equity,
         "net_profit_tl":profit,"return_on_total_contributions_pct":profit/contribution_total*100,
         "return_on_initial_capital_pct":(final_equity/INITIAL_CAPITAL-1)*100,
         "max_drawdown_pct":float((curve.equity/curve.equity.cummax()-1).min()*100),
+        "time_weighted_return_pct":float((twr_index.iloc[-1]-1.0)*100),
+        "max_drawdown_time_weighted_pct":float(twr_drawdown.min()*100),
         "closed_trades":sum(x["status"]=="closed" for x in trades),
         "open_at_end":sum(x["status"]=="open_marked" for x in trades),
-        "membership_note":"Q1 list applied Jan-Sep; Q4 list applied Oct-Dec. Q2/Q3 membership changes not independently verified."}
+        "membership_note":"Q1-Q4 periodic BIST100 constituent changes applied from Borsa Istanbul announcements; non-periodic constituent changes not separately included."}
     return summary,trades,curve
 
 summaries=[]; all_trades=[]; curves=[]
