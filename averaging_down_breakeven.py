@@ -73,7 +73,7 @@ signal = ((rsi.shift(1)<30) & (rsi>=30) & (C>=O) & (V>volma)).fillna(False).to_n
 volratio = (V/volma).replace([np.inf,-np.inf],np.nan).fillna(0).to_numpy(float)
 ATR = atr.to_numpy(float)
 
-def run(add_levels, total_capital, label):
+def run(add_levels, total_capital, label, fee_per_side=0.0):
     cash = float(total_capital)
     pos, pending = None, []
     nav, trades = [], []
@@ -90,7 +90,7 @@ def run(add_levels, total_capital, label):
                 entry_atr = q["atr"]
                 initial_stop = max(px*(1-HARD_STOP), px-ATR_MULT*entry_atr)
                 pos = {
-                    "j":j, "entry":px, "qty":TRANCHE/px, "invested":TRANCHE,
+                    "j":j, "entry":px, "qty":TRANCHE/(px*(1+fee_per_side)), "invested":TRANCHE,
                     "entry_i":t, "entry_atr":entry_atr, "highwater":px,
                     "stop":initial_stop, "adds_done":0, "add_fills":[],
                     "recovery_needed":False, "recovery_since_i":-1,
@@ -115,7 +115,7 @@ def run(add_levels, total_capital, label):
                         break
                     add_fill = op if op < trigger else trigger
                     cash -= TRANCHE
-                    pos["qty"] += TRANCHE/add_fill
+                    pos["qty"] += TRANCHE/(add_fill*(1+fee_per_side))
                     pos["invested"] += TRANCHE
                     pos["adds_done"] += 1
                     pos["add_fills"].append({"level_pct":level_pct*100,"fill":add_fill})
@@ -124,7 +124,7 @@ def run(add_levels, total_capital, label):
                     pos["recovery_since_i"] = t
                     added_today = True
 
-                avg_cost = pos["invested"]/pos["qty"]
+                avg_cost = pos["invested"]/(pos["qty"]*(1-fee_per_side))
                 fill, reason = None, None
 
                 if pos["adds_done"] > 0:
@@ -154,7 +154,7 @@ def run(add_levels, total_capital, label):
                                               pos["highwater"]-ATR_MULT*pos["entry_atr"])
 
                 if fill is not None:
-                    proceeds = pos["qty"]*fill
+                    proceeds = pos["qty"]*fill*(1-fee_per_side)
                     cash += proceeds
                     trades.append({
                         "scenario":label, "symbol":SYMBOLS[j],
@@ -190,7 +190,7 @@ def run(add_levels, total_capital, label):
     if pos is not None:
         j = pos["j"]
         mark = Cn[-1,j]
-        avg = pos["invested"]/pos["qty"]
+        avg = pos["invested"]/(pos["qty"]*(1-fee_per_side))
         trades.append({
             "scenario":label, "symbol":SYMBOLS[j],
             "entry_date":str(dates[pos["entry_i"]].date()),
@@ -227,8 +227,8 @@ def run(add_levels, total_capital, label):
         "longest_closed_cycle_sessions":max([x["sessions"] for x in closed],default=0),
         "open_position_symbol":pos and SYMBOLS[pos["j"]],
         "open_position_adds":pos and pos["adds_done"],
-        "open_position_avg_cost":pos and pos["invested"]/pos["qty"],
-        "commission_pct":0.0, "spread_pct":0.0, "slippage_pct":0.0,
+        "open_position_avg_cost":pos and pos["invested"]/(pos["qty"]*(1-fee_per_side)),
+        "all_in_cost_per_side_pct":fee_per_side*100, "buy_fee_included_in_average_cost":True,
         "portfolio_model":"one active cycle; same 50k initial tranche; unused reserve remains cash"
     }
     return summary,trades,equity
@@ -241,8 +241,11 @@ scenarios = [
     ([0.10,0.20],150000.0,"ADD_10_20_150K"),
 ]
 summaries, all_trades, subperiods = [], [], []
-for levels,capital,label in scenarios:
-    met,trs,equity = run(levels,capital,label)
+# Sensitivity: zero cost, 10bp, 20bp, and 50bp all-in cost per side.
+for fee_per_side in [0.0, 0.001, 0.002, 0.005]:
+  for levels,capital,label in scenarios:
+    fee_label = f"{label}_COST_{fee_per_side*100:.2f}PCT_SIDE"
+    met,trs,equity = run(levels,capital,fee_label,fee_per_side)
     summaries.append(met)
     all_trades.extend(trs)
     for period,start,end in [
@@ -262,7 +265,7 @@ for levels,capital,label in scenarios:
             "max_drawdown_pct":float((sub/sub.cummax()-1).min()*100),
             "sharpe":float(d.mean()/d.std()*np.sqrt(252)) if len(d)>1 and d.std()>0 else np.nan
         })
-    print("COMPLETED",label,flush=True)
+    print("COMPLETED",fee_label,flush=True)
 
 # Sanity checks: closed recovery trades must exit at/above the recorded average cost.
 trdf = pd.DataFrame(all_trades)
@@ -276,5 +279,5 @@ if not trdf.empty:
 pd.DataFrame(summaries).to_csv("averaging_down_summary.csv",index=False)
 trdf.to_csv("averaging_down_trades.csv",index=False)
 pd.DataFrame(subperiods).to_csv("averaging_down_subperiods.csv",index=False)
-print("\n=== AVERAGING DOWN / NORMAL EXIT COMPARISON ===")
+print("\n=== AVERAGING DOWN / COST SENSITIVITY ===")
 print(pd.DataFrame(summaries).to_string(index=False))
