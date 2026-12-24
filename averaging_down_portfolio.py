@@ -287,7 +287,10 @@ summaries, all_trades, subperiods = [], [], []
 for slots in SLOT_COUNTS:
     for add_levels, reserve_per_slot, key in [
         ([],100000.0,"NO_ADD_100K_BUDGET"),
+        ([0.08],100000.0,"ADD_8_100K_BUDGET"),
         ([0.10],100000.0,"ADD_10_100K_BUDGET"),
+        ([0.12],100000.0,"ADD_12_100K_BUDGET"),
+        ([0.15],100000.0,"ADD_15_100K_BUDGET"),
         ([],150000.0,"NO_ADD_150K_BUDGET"),
         ([0.10],150000.0,"ADD_10_ONLY_150K_BUDGET"),
         ([0.10,0.20],150000.0,"ADD_10_20_150K_BUDGET")
