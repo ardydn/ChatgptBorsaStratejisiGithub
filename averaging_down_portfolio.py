@@ -289,6 +289,7 @@ for slots in SLOT_COUNTS:
         ([],100000.0,"NO_ADD_100K_BUDGET"),
         ([0.10],100000.0,"ADD_10_100K_BUDGET"),
         ([],150000.0,"NO_ADD_150K_BUDGET"),
+        ([0.10],150000.0,"ADD_10_ONLY_150K_BUDGET"),
         ([0.10,0.20],150000.0,"ADD_10_20_150K_BUDGET")
     ]:
         label=f"{key}_{slots}_SLOT"
