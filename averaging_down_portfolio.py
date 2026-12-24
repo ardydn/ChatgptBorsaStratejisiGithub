@@ -120,7 +120,12 @@ def simulate(monthly_add, label):
             px=O.at[date,s]
             if not np.isfinite(px) or px<=0: continue
             # Entry sizing = half of current portfolio NAV; never borrow.
-            nav=cash+sum(p["qty"]*C.at[dates[i-1],p["symbol"]] for p in positions.values()) if i>0 else cash
+            nav=cash
+            for held in positions.values():
+                mark_open=O.at[date,held["symbol"]]
+                if not np.isfinite(mark_open):
+                    mark_open=C.at[dates[i-1],held["symbol"]] if i>0 else held["entry"]
+                nav+=held["qty"]*mark_open
             budget=nav/2.0
             if cash+1e-8<budget: continue
             qty=float(np.floor(budget/px))
