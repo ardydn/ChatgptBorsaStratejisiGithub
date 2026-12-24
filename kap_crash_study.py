@@ -177,6 +177,7 @@ events = pd.DataFrame(disclosures)
 status_df = pd.DataFrame(statuses)
 events.to_csv(f"{OUT}/kap_disclosures.csv", index=False)
 status_df.to_csv(f"{OUT}/kap_fetch_status.csv", index=False)
+pd.DataFrame(request_log).to_csv(f"{OUT}/kap_request_log.csv", index=False)
 
 matches = []
 if not events.empty:
