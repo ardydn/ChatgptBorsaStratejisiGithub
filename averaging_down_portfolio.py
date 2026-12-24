@@ -94,8 +94,28 @@ signal = ((rsi.shift(1)<30) & (rsi>=30) & (C>=O) & (V>volma)).fillna(False).to_n
 volratio = (V/volma).replace([np.inf,-np.inf],np.nan).fillna(0).to_numpy(float)
 ATR = atr.to_numpy(float)
 
+# Convert historical cash dividends into the split-adjusted share units used
+# by the TradingView OHLCV series.
+DIV = pd.DataFrame(0.0, index=dates, columns=SYMBOLS)
+for sym in SYMBOLS:
+    df = frames[sym]
+    div_col = pd.to_numeric(df.get("dividends", pd.Series(0.0, index=df.index)), errors="coerce").fillna(0.0)
+    split_col = pd.to_numeric(df.get("stock splits", pd.Series(0.0, index=df.index)), errors="coerce").fillna(0.0)
+    split_events = [(pd.Timestamp(d), float(v)) for d,v in split_col.items() if v > 0]
+    for event_date, amount in div_col.items():
+        amount = float(amount)
+        event_date = pd.Timestamp(event_date)
+        if amount <= 0 or event_date not in dates:
+            continue
+        future_factor = 1.0
+        for split_date, split_ratio in split_events:
+            if split_date > event_date:
+                future_factor *= split_ratio
+        DIV.loc[event_date, sym] += amount / future_factor
+
 def run(add_levels, slot_count, budget_per_slot, label):
     cash = [float(budget_per_slot) for _ in range(slot_count)]
+    total_dividend_cash = 0.0
     positions, pending = {}, []
     nav, trades, open_counts, invested_values = [], [], [], []
     for t in range(T):
@@ -130,6 +150,12 @@ def run(add_levels, slot_count, budget_per_slot, label):
             op, hi, lo, cl = On[t,j], Hn[t,j], Ln[t,j], Cn[t,j]
             if not all(np.isfinite(x) for x in [op,hi,lo,cl]):
                 continue
+            # Only positions held before the ex-date receive the dividend.
+            if t > p["entry_i"] and DIV.iat[t,j] > 0:
+                dividend_cash = p["qty"] * float(DIV.iat[t,j])
+                cash[slot] += dividend_cash
+                p["dividend_cash"] = p.get("dividend_cash", 0.0) + dividend_cash
+                total_dividend_cash += dividend_cash
             added_today = False
 
             # Add levels are always measured from the ORIGINAL first fill.
@@ -186,6 +212,7 @@ def run(add_levels, slot_count, budget_per_slot, label):
                     "add_levels":";".join(str(x["level_pct"]) for x in p["add_fills"]),
                     "add_fill_prices":";".join(f'{x["fill"]:.6f}' for x in p["add_fills"]),
                     "return_on_deployed_pct":(fill/avg_cost-1)*100,
+                    "dividend_cash":p.get("dividend_cash",0.0),
                     "sessions":t-p["entry_i"], "status":"closed", "exit_reason":reason
                 })
                 del positions[slot]
@@ -221,6 +248,7 @@ def run(add_levels, slot_count, budget_per_slot, label):
             "add_levels":";".join(str(x["level_pct"]) for x in p["add_fills"]),
             "add_fill_prices":";".join(f'{x["fill"]:.6f}' for x in p["add_fills"]),
             "return_on_deployed_pct":(mark/avg-1)*100,
+            "dividend_cash":p.get("dividend_cash",0.0),
             "sessions":T-1-p["entry_i"], "status":"open_marked",
             "exit_reason":"OPEN_AT_TEST_END"
         })
@@ -236,6 +264,7 @@ def run(add_levels, slot_count, budget_per_slot, label):
         "starting_capital":total_capital, "initial_tranche_per_slot":TRANCHE,
         "add_levels_pct":";".join(str(x*100) for x in add_levels) or "none",
         "final_equity":float(equity.iloc[-1]),
+        "dividend_cash_received":total_dividend_cash,
         "total_return_pct":float((equity.iloc[-1]/total_capital-1)*100),
         "cagr_pct":float(((equity.iloc[-1]/total_capital)**(1/years)-1)*100),
         "max_drawdown_pct":float(dd.min()),
