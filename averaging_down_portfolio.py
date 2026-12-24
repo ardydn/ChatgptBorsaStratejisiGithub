@@ -141,10 +141,17 @@ def simulate(monthly_add, label):
                     exit_fill=op if op>=avg else avg
                     reason="WEIGHTED_AVERAGE_RECOVERY"
             else:
+                recovery_hit = p.get("recovery_needed", False) and i > p.get("recovery_since_i", -1) and hi >= p["entry"]
                 if lo<=p["stop"]:
                     exit_fill=op if op<p["stop"] else p["stop"]
                     reason="ATR14_X3_TRAIL_OR_10PCT_HARD_STOP"
+                elif recovery_hit:
+                    exit_fill=op if op>=p["entry"] else p["entry"]
+                    reason="ENTRY_PRICE_RECOVERY"
                 else:
+                    if cl < p["entry"] and not p.get("recovery_needed", False):
+                        p["recovery_needed"]=True
+                        p["recovery_since_i"]=i
                     p["highwater"]=max(p["highwater"],hi)
                     p["stop"]=max(p["stop"],p["highwater"]-ATR_MULT*p["entry_atr"])
             if exit_fill is not None:
@@ -157,7 +164,7 @@ def simulate(monthly_add, label):
                     "status":"closed","invested":p["invested"]})
                 del positions[slot]
         # Queue today's signals for next session. Use only contemporaneous membership and prior data.
-        if i<T:=len(dates)-1:
+        if i < len(dates)-1:
             active=active_symbols(date)
             for s in active:
                 if s in symbols and bool(SIGNAL.at[date,s]) and s not in [p["symbol"] for p in positions.values()]:
