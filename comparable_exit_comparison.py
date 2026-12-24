@@ -99,10 +99,13 @@ def run(label, stop_pct):
                         fill=op if op>=p["entry"] else p["entry"]; reason="COST_RECOVERY"
                     elif cl<p["entry"] and not p["underwater"]:
                         p["underwater"]=True; p["recovery_i"]=i
-                p["highwater"]=max(p["highwater"],hi)
+                # Evaluate today's stop using only the high-water mark known
+                # before today's session. Update highwater after the check to avoid
+                # using today's high to trigger an exit against today's low.
                 trail=p["highwater"]-ATR_MULT*p["entry_atr"]
                 if fill is None and trail>=p["entry"] and lo<=trail and op>=p["entry"]:
                     fill=op if op<trail else trail; reason="ATR3_PROFIT_ONLY"
+                p["highwater"]=max(p["highwater"],hi)
             if fill is not None:
                 cash+=p["qty"]*fill
                 trades.append({"scenario":label,"symbol":s,"entry_date":str(dates[p["entry_i"]].date()),
