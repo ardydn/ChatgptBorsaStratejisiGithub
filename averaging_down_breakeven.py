@@ -76,22 +76,20 @@ def run(add_levels, total_capital, label):
                 cash -= TRANCHE
                 pos = {"j":j, "initial_entry":px, "qty":TRANCHE/px,
                        "invested":TRANCHE, "adds_done":0, "entry_i":t,
-                       "recovery_needed":False, "last_add_i":-1,
+                       "recovery_needed":False, "recovery_since_i":-1, "last_add_i":-1,
                        "add_fills":[]}
         if pos is not None:
             j = pos["j"]
             op, hi, lo, cl = On[t,j], Hn[t,j], Ln[t,j], Cn[t,j]
             if all(np.isfinite(x) for x in [op,hi,lo,cl]):
                 entry = pos["initial_entry"]
-                if lo < entry:
-                    pos["recovery_needed"] = True
                 added_today = False
                 # Add at the first touch of each pre-defined decline from the
                 # original first-entry price. A gap below the level fills at open.
                 while pos["adds_done"] < len(add_levels):
                     level = add_levels[pos["adds_done"]]
                     trigger = entry * (1.0-level)
-                    if lo <= trigger:
+                    if t > pos["entry_i"] and lo <= trigger:
                         tranche = TRANCHE
                         if cash + 1e-9 < tranche:
                             break
@@ -105,13 +103,17 @@ def run(add_levels, total_capital, label):
                         pos["add_fills"].append({"level_pct":level*100,"fill":fill})
                         added_today = True
                         pos["recovery_needed"] = True
+                        pos["recovery_since_i"] = t
                     else:
                         break
                 avg_cost = pos["invested"]/pos["qty"]
-                # Never assume intraday sequence can be known on an add day.
-                # Breakeven exit is eligible from the following session onward.
+                # Mark underwater status using the completed close; the return to
+                # average cost can only trigger on a later session, never same bar.
+                if not added_today and cl < avg_cost and not pos["recovery_needed"]:
+                    pos["recovery_needed"] = True
+                    pos["recovery_since_i"] = t
                 if (not added_today and pos["recovery_needed"] and
-                    t > pos["last_add_i"] and hi >= avg_cost):
+                    t > pos["recovery_since_i"] and hi >= avg_cost):
                     fill = op if op >= avg_cost else avg_cost
                     proceeds = pos["qty"]*fill
                     cash += proceeds
