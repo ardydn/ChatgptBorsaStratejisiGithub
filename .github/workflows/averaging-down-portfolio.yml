@@ -30,8 +30,8 @@ jobs:
         with:
           name: averaging-down-portfolio-results
           path: |
-            averaging_down_portfolio_summary.csv
-            averaging_down_portfolio_trades.csv
-            averaging_down_portfolio_subperiods.csv
-            averaging_down_corporate_actions_audit.csv
+            bist100_2026_summary.csv
+            bist100_2026_trades.csv
+            bist100_2026_equity_curves.csv
+            bist100_2026_equity_curves.csv
           if-no-files-found: error
