@@ -17,30 +17,30 @@ Q4 = """AEFES AGHOL AHGAZ AKBNK AKCNS AKFYE AKSA AKSEN ALARK ALBRK ALTNY ANHYT A
 
 # Reported Oct 1 2026 change: 27 additions and 27 removals.
 Q4_ADDED = """AGHOL AHGAZ AKCNS AKFYE ALBRK ANHYT AYGAZ BINHO ECZYT EGEEN EGGUB ENTRA GLYHO GWIND ISDMR KARSN KATMR KCAER KORDS LMKDC RGYAS RYSAS SNGYO TABGD TCKRC TRGYO TTRAK""".split()
-Q4_REMOVED = """BALSU BSOKE DAPGM DSTKF EFOR ESEN EUPWR GENIL GESAN GRTHO GSRAY IEYHO IZENR KLRHO KTLEV KUYAS MAGEN MIATK ODINE PASEU PATEK PSGYO QUAGR RALYH REEDR SARKY""".split()
+Q4_REMOVED = """BALSU BSOKE DAPGM DSTKF EFOR ESEN EUPWR GENIL GESAN GRTHO GSRAY IEYHO IZENR KLRHO KTLEV KUYAS MAGEN MIATK ODINE PASEU PATEK PSGYO QUAGR RALYH REEDR SARKY SKBNK""".split()
 
-# Jan-Mar 2026 official changes: IZENR/KLRHO/QUAGR entered; BINHO/CLEBI/IEYHO exited.
-# Reverse the known Jan-Mar changes from the Oct-Dec universe to reconstruct the Jan-Sep set.
-Q1 = sorted((set(Q4) - set(Q4_ADDED) | set(Q4_REMOVED)) - {"IZENR","KLRHO","QUAGR"} | {"BINHO","CLEBI","IEYHO"})
-Q4 = sorted(set(Q4))
+Q4 = set(Q4)
 
-# Official BIST100 periodic changes for Q2 and Q3 2026.
-Q2_ADDED = {"CVKMD","EUREN","PAHOL","PSGYO","SARKY"}
-Q2_REMOVED = {"EGEEN","KCAER","TSPOR","TTRAK","YEOTK"}
+# Official BIST100 quarterly changes. Reconstruct each quarter backwards from Q4.
 Q3_ADDED = {"ESEN","IEYHO","ODINE"}
 Q3_REMOVED = {"AGHOL","TABGD","TUREX"}
-Q2 = (set(Q1) - Q2_REMOVED) | Q2_ADDED
-Q3 = (Q2 - Q3_REMOVED) | Q3_ADDED
-UNIVERSE = sorted(set(Q1) | Q2 | Q3 | set(Q4))
+Q2_ADDED = {"CVKMD","EUREN","PAHOL","PSGYO","SARKY"}
+Q2_REMOVED = {"EGEEN","KCAER","TSPOR","TTRAK","YEOTK"}
+Q1_ADDED = {"IZENR","KLRHO","QUAGR"}
+Q1_REMOVED = {"BINHO","CLEBI","IEYHO"}
+Q3 = (Q4 - set(Q4_ADDED)) | set(Q4_REMOVED)
+Q2 = (Q3 - Q3_ADDED) | Q3_REMOVED
+Q1 = (Q2 - Q2_ADDED) | Q2_REMOVED
+UNIVERSE = sorted(Q1 | Q2 | Q3 | Q4)
 
 def active_symbols(date):
     if date < pd.Timestamp("2026-04-01"):
-        return set(Q1)
+        return Q1
     if date < pd.Timestamp("2026-07-01"):
         return Q2
     if date < pd.Timestamp("2026-10-01"):
         return Q3
-    return set(Q4)
+    return Q4
 
 frames = {}
 for symbol in UNIVERSE:
