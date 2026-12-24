@@ -284,6 +284,19 @@ for slots in SLOT_COUNTS:
         print("COMPLETED",label,flush=True)
 
 trdf=pd.DataFrame(all_trades)
+action_df = pd.DataFrame(action_rows).drop_duplicates() if action_rows else pd.DataFrame(
+    columns=["symbol","date","type","value","rights_issue_pct"])
+if not action_df.empty and not trdf.empty:
+    action_df["overlapping_trade_count"] = 0
+    action_df["overlapping_scenarios"] = ""
+    for idx, event in action_df.iterrows():
+        evdate = pd.Timestamp(event["date"])
+        mask = ((trdf["symbol"]==event["symbol"]) &
+                (pd.to_datetime(trdf["entry_date"]) < evdate) &
+                (pd.to_datetime(trdf["exit_date"]) >= evdate))
+        action_df.loc[idx,"overlapping_trade_count"] = int(mask.sum())
+        action_df.loc[idx,"overlapping_scenarios"] = ";".join(sorted(trdf.loc[mask,"scenario"].unique()))
+action_df.to_csv("averaging_down_corporate_actions_audit.csv",index=False)
 if not trdf.empty:
     rec=trdf[(trdf.status=="closed")&(trdf.exit_reason=="WEIGHTED_AVERAGE_RECOVERY")]
     if len(rec) and (rec.exit_price+1e-8<rec.avg_cost).any():
