@@ -79,56 +79,99 @@ def classify(text):
     t = norm(text)
     return {k:[w for w in words if norm(w) in t] for k,words in KEYS.items() if any(norm(w) in t for w in words)}
 
-disclosures, statuses = [], []
+disclosures, statuses, request_log = [], [], []
 KAP_URL = "https://www.kap.org.tr/tr/api/disclosure/list/main"
-with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
-    page = browser.new_page(locale="tr-TR")
-    page.goto("https://www.kap.org.tr/tr", wait_until="domcontentloaded", timeout=30000)
-    for i, row in enumerate(prices.itertuples(), 1):
-        ticker = row.symbol
-        if not row.price_data_ok:
-            statuses.append({"symbol":ticker,"ok":False,"error":"Skipped: OHLC date range unavailable"})
-            continue
-        start_dt = (pd.to_datetime(row.entry_date) - pd.Timedelta(days=35)).strftime("%d.%m.%Y")
-        end_dt = (pd.to_datetime(row.worst_low_date) + pd.Timedelta(days=1)).strftime("%d.%m.%Y")
-        body = {"fromDate":start_dt,"toDate":end_dt,"memberTypes":["IGS","DDK"],"stockCodes":ticker}
+
+def fetch_window(page, ticker, start_date, end_date, depth=0):
+    """Fetch a bounded KAP interval; retry transient errors and bisect oversized/500 responses."""
+    body = {
+        "fromDate": start_date.strftime("%d.%m.%Y"),
+        "toDate": end_date.strftime("%d.%m.%Y"),
+        "memberTypes": ["IGS", "DDK"],
+        "stockCodes": ticker,
+    }
+    last_error = ""
+    for attempt in range(2):
         try:
             result = page.evaluate("""async ({url, body}) => {
               const response = await fetch(url, {method:'POST', credentials:'include',
                 headers:{'Content-Type':'application/json','Accept':'application/json'},
-                body:JSON.stringify(body), signal:AbortSignal.timeout(15000)});
-              return {status:response.status, text:(await response.text()).slice(0,5000000)};
-            }""", {"url":KAP_URL,"body":body})
-            if result["status"] != 200:
-                raise RuntimeError("KAP HTTP " + str(result["status"]))
-            payload = json.loads(result["text"])
-            if not isinstance(payload, list):
-                raise RuntimeError("Unexpected KAP response type")
+                body:JSON.stringify(body), signal:AbortSignal.timeout(25000)});
+              const text = await response.text();
+              return {status:response.status, text:text};
+            }""", {"url": KAP_URL, "body": body})
+            if result["status"] == 200:
+                raw = result["text"]
+                if len(raw.encode("utf-8")) > 3500000:
+                    last_error = "response too large"
+                else:
+                    payload = json.loads(raw)
+                    if isinstance(payload, list):
+                        return payload, ""
+                    last_error = "unexpected response type: " + type(payload).__name__
+            else:
+                last_error = "HTTP " + str(result["status"]) + ": " + result["text"][:180]
+        except Exception as e:
+            last_error = str(e)[:250]
+        page.wait_for_timeout(1200 * (attempt + 1))
+
+    # Large date windows are the likely cause of KAP 500s and oversized payloads.
+    # Split down to at most 7 days; never interpret a failed request as zero disclosures.
+    if (end_date - start_date).days > 6 and depth < 6:
+        midpoint = start_date + pd.Timedelta(days=(end_date - start_date).days // 2)
+        left, left_error = fetch_window(page, ticker, start_date, midpoint, depth + 1)
+        right, right_error = fetch_window(page, ticker, midpoint + pd.Timedelta(days=1), end_date, depth + 1)
+        errors = [x for x in (left_error, right_error) if x]
+        return left + right, "; ".join(errors)
+    return [], last_error
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+    page = browser.new_page(locale="tr-TR")
+    page.goto("https://www.kap.org.tr/tr", wait_until="domcontentloaded", timeout=45000)
+    for i, row in enumerate(prices[prices.price_data_ok].itertuples(), 1):
+        ticker = row.symbol
+        range_start = pd.to_datetime(row.entry_date) - pd.Timedelta(days=35)
+        range_end = pd.to_datetime(row.worst_low_date)
+        ticker_rows, ticker_errors, chunk_count = [], [], 0
+        cursor = range_start
+        while cursor <= range_end:
+            chunk_end = min(cursor + pd.Timedelta(days=29), range_end)
+            payload, error = fetch_window(page, ticker, cursor, chunk_end)
+            chunk_count += 1
+            if error:
+                ticker_errors.append(f"{cursor.date()}..{chunk_end.date()}: {error}")
             for item in payload:
-                if not isinstance(item, dict): continue
+                if not isinstance(item, dict):
+                    continue
                 basic = item.get("disclosureBasic") or {}
                 detail = item.get("disclosureDetail") or {}
                 merged = dict(basic)
-                for k,v in detail.items():
-                    merged.setdefault(k,v)
+                for k, v in detail.items():
+                    merged.setdefault(k, v)
                 title = str(merged.get("title") or merged.get("disclosureTitle") or merged.get("subject") or "")
                 summary = str(merged.get("summary") or merged.get("disclosureSummary") or "")
                 pub = merged.get("publishDate") or merged.get("publish_date") or ""
                 pubdt = pd.to_datetime(pub, dayfirst=True, errors="coerce")
                 did = merged.get("disclosureIndex") or merged.get("disclosureId") or ""
                 cats = classify(title + " " + summary)
-                disclosures.append({"symbol":ticker,"publish_raw":pub,"publish_date":pubdt,
-                    "disclosure_id":str(did),"title":title,"summary":summary,
-                    "categories":";".join(cats.keys()),
-                    "matched_terms":";".join(w for vals in cats.values() for w in vals),
-                    "kap_url":f"https://www.kap.org.tr/tr/Bildirim/{did}" if did else ""})
-            statuses.append({"symbol":ticker,"ok":True,"rows":len(payload),"from":start_dt,"to":end_dt})
-            print(f"KAP {i}/{len(prices)} {ticker}: {len(payload)} disclosures", flush=True)
-        except Exception as e:
-            statuses.append({"symbol":ticker,"ok":False,"error":str(e)[:300],"from":start_dt,"to":end_dt})
-            print(f"KAP {i}/{len(prices)} {ticker}: FAILED {str(e)[:150]}", flush=True)
+                ticker_rows.append({"symbol": ticker, "publish_raw": pub, "publish_date": pubdt,
+                    "disclosure_id": str(did), "title": title, "summary": summary,
+                    "categories": ";".join(cats.keys()),
+                    "matched_terms": ";".join(w for vals in cats.values() for w in vals),
+                    "kap_url": f"https://www.kap.org.tr/tr/Bildirim/{did}" if did else ""})
+            request_log.append({"symbol": ticker, "from": cursor.date().isoformat(),
+                "to": chunk_end.date().isoformat(), "rows": len(payload), "error": error})
+            cursor = chunk_end + pd.Timedelta(days=1)
+            page.wait_for_timeout(250)
+        disclosures.extend(ticker_rows)
+        statuses.append({"symbol": ticker, "ok": len(ticker_errors) == 0,
+            "rows": len(ticker_rows), "chunks": chunk_count,
+            "failed_chunks": len(ticker_errors), "error": " | ".join(ticker_errors)[:1500]})
+        print(f"KAP {i}/{int(prices.price_data_ok.sum())} {ticker}: {len(ticker_rows)} disclosures; "
+              f"{len(ticker_errors)} failed chunks", flush=True)
     browser.close()
+
 
 events = pd.DataFrame(disclosures)
 status_df = pd.DataFrame(statuses)
