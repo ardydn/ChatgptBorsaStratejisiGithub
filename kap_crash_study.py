@@ -1,3 +1,4 @@
+# KAP retrieval now uses adaptive bounded date windows with retries and diagnostics.
 import os, io, json, zipfile, unicodedata
 import requests
 import pandas as pd
