@@ -46,7 +46,7 @@ with sync_playwright() as p:
                 result=page.evaluate("""async ({url,body}) => {
                   const r=await fetch(url,{method:'POST',credentials:'include',
                     headers:{'Content-Type':'application/json','Accept':'application/json'},
-                    body:JSON.stringify(body)});
+                    body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
                   const txt=await r.text();
                   return {status:r.status,text:txt};
                 }""",{"url":KAP_URL,"body":body})
