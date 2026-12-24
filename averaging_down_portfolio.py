@@ -107,16 +107,14 @@ def simulate(monthly_add, stop_pct, label):
             contribution_total+=MONTHLY_CONTRIBUTION
         last_month=month
 
-        # Execute previous-session signals at today's open, ranked by trailing 20-session traded value.
         todays=sorted(pending,key=lambda x:(-x["turnover"],x["symbol"]))
         pending=[]
         for item in todays:
             if len(positions)>=MAX_POSITIONS: break
-            s=item["symbol"]
-            if s in [p["symbol"] for p in positions.values()] or s not in frames: continue
-            px=O.at[date,s]
+            sym=item["symbol"]
+            if sym in [p["symbol"] for p in positions.values()] or sym not in frames: continue
+            px=O.at[date,sym]
             if not np.isfinite(px) or px<=0: continue
-            # Entry sizing = half of current portfolio NAV; never borrow.
             nav=cash
             for held in positions.values():
                 mark_open=O.at[date,held["symbol"]]
@@ -127,43 +125,52 @@ def simulate(monthly_add, stop_pct, label):
             if cash+1e-8<budget: continue
             qty=float(np.floor(budget/px))
             spend=qty*px
-            if qty < 1 or spend > cash+1e-8: continue
+            if qty<1 or spend>cash+1e-8: continue
             cash-=spend
             slot=next(k for k in range(MAX_POSITIONS) if k not in positions)
-            positions[slot]={"symbol":s,"entry":px,"qty":qty,"invested":spend,
-                "entry_i":i,"stop":px*(1.0-stop_pct)}
+            atr=item["atr"]
+            initial_stop=max(px*(1.0-stop_pct),px-ATR_MULT*atr)
+            positions[slot]={"symbol":sym,"entry":px,"qty":qty,"invested":spend,
+                "entry_i":i,"entry_atr":atr,"highwater":px,"stop":initial_stop,
+                "recovery_needed":False,"recovery_since_i":-1}
 
-        # Manage positions. Stop is fixed from the original entry; no averaging,
-        # no ATR trail, and no discretionary recovery exit.
+        # No averaging down. Preserve the prior ATR(14)x3 trailing stop and
+        # entry-price recovery exit; vary only the fixed percentage stop floor.
         for slot in list(positions):
-            p=positions[slot]; s=p["symbol"]
-            op,hi,lo,cl=[x.at[date,s] for x in [O,H,L,C]]
+            p=positions[slot]; sym=p["symbol"]
+            op,hi,lo,cl=[x.at[date,sym] for x in [O,H,L,C]]
             if not all(np.isfinite(x) for x in [op,hi,lo,cl]): continue
             exit_fill=None; reason=None
+            recovery_hit=(p["recovery_needed"] and i>p["recovery_since_i"] and hi>=p["entry"])
             if lo<=p["stop"]:
-                # If the market opens below the stop, model the gap at the open.
                 exit_fill=op if op<p["stop"] else p["stop"]
-                reason=f"FIXED_STOP_{int(stop_pct*100)}PCT"
+                reason=f"FIXED_{int(stop_pct*100)}PCT_OR_ATR3_TRAIL"
+            elif recovery_hit:
+                exit_fill=op if op>=p["entry"] else p["entry"]
+                reason="ENTRY_PRICE_RECOVERY"
+            else:
+                if cl<p["entry"] and not p["recovery_needed"]:
+                    p["recovery_needed"]=True
+                    p["recovery_since_i"]=i
+                p["highwater"]=max(p["highwater"],hi)
+                p["stop"]=max(p["stop"],p["highwater"]-ATR_MULT*p["entry_atr"])
             if exit_fill is not None:
                 proceeds=p["qty"]*exit_fill
                 cash+=proceeds
-                trades.append({"scenario":label,"stop_pct":stop_pct*100,"symbol":s,
-                    "entry_date":str(dates[p["entry_i"]].date()),
-                    "exit_date":str(date.date()),"initial_entry":p["entry"],"avg_cost":p["entry"],
-                    "exit_price":exit_fill,"added":False,"add_fill":np.nan,
-                    "return_pct":(exit_fill/p["entry"]-1)*100,"exit_reason":reason,
-                    "status":"closed","invested":p["invested"]})
+                trades.append({"scenario":label,"stop_pct":stop_pct*100,"symbol":sym,
+                    "entry_date":str(dates[p["entry_i"]].date()),"exit_date":str(date.date()),
+                    "initial_entry":p["entry"],"avg_cost":p["entry"],"exit_price":exit_fill,
+                    "added":False,"add_fill":np.nan,"return_pct":(exit_fill/p["entry"]-1)*100,
+                    "exit_reason":reason,"status":"closed","invested":p["invested"]})
                 del positions[slot]
 
-        # Queue today's signals for next session. Use contemporaneous membership.
-        if i < len(dates)-1:
+        if i<len(dates)-1:
             active=active_symbols(date)
-            for s in active:
-                if s in symbols and bool(SIGNAL.at[date,s]) and s not in [p["symbol"] for p in positions.values()]:
-                    tv=TURNOVER.at[date,s]
-                    if np.isfinite(tv):
-                        pending.append({"symbol":s,"turnover":float(tv)})
-
+            for sym in active:
+                if sym in symbols and bool(SIGNAL.at[date,sym]) and sym not in [p["symbol"] for p in positions.values()]:
+                    tv=TURNOVER.at[date,sym]; av=ATR.at[date,sym]
+                    if np.isfinite(tv) and np.isfinite(av) and av>0:
+                        pending.append({"symbol":sym,"turnover":float(tv),"atr":float(av)})
         equity=cash
         for p in positions.values():
             mark=C.at[date,p["symbol"]]
@@ -171,7 +178,6 @@ def simulate(monthly_add, stop_pct, label):
         nav_rows.append({"date":date,"equity":equity,"cash":cash,"open_positions":len(positions),
                          "contributed_capital":contribution_total})
 
-    # Mark open positions to final close, no forced liquidation.
     final_date=dates[-1]
     for p in positions.values():
         mark=C.at[final_date,p["symbol"]]
@@ -189,14 +195,14 @@ def simulate(monthly_add, stop_pct, label):
     daily_twr=((curve["equity"]-prev_equity-external_flow)/prev_equity).replace([np.inf,-np.inf],np.nan).fillna(0.0)
     twr_index=(1.0+daily_twr).cumprod()
     twr_drawdown=twr_index/twr_index.cummax()-1.0
-    summary={"scenario":label,"stop_pct":stop_pct*100,
-        "universe_symbols_downloaded":len(frames),"missing_symbols":";".join(missing_symbols),
-        "starting_capital":INITIAL_CAPITAL,"monthly_contribution":MONTHLY_CONTRIBUTION if monthly_add else 0,
-        "total_contributed":contribution_total,"final_equity":final_equity,
-        "net_profit_tl":profit,"return_on_total_contributions_pct":profit/contribution_total*100,
+    summary={"scenario":label,"stop_pct":stop_pct*100,"universe_symbols_downloaded":len(frames),
+        "missing_symbols":";".join(missing_symbols),"starting_capital":INITIAL_CAPITAL,
+        "monthly_contribution":MONTHLY_CONTRIBUTION if monthly_add else 0,
+        "total_contributed":contribution_total,"final_equity":final_equity,"net_profit_tl":profit,
+        "return_on_total_contributions_pct":profit/contribution_total*100,
         "return_on_initial_capital_pct":(final_equity/INITIAL_CAPITAL-1)*100,
         "max_drawdown_pct":float((curve.equity/curve.equity.cummax()-1).min()*100),
-        "time_weighted_return_pct":float((twr_index.iloc[-1]-1.0)*100),
+        "time_weighted_return_pct":float((twr_index.iloc[-1]-1)*100),
         "max_drawdown_time_weighted_pct":float(twr_drawdown.min()*100),
         "closed_trades":sum(x["status"]=="closed" for x in trades),
         "open_at_end":sum(x["status"]=="open_marked" for x in trades),
