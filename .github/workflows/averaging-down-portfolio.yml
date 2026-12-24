@@ -1,4 +1,4 @@
-name: Averaging Down Portfolio Research
+name: Comparable Exit Strategy Research
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   research:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,18 +24,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install borsapy==0.6.0 pandas numpy
-      - name: Run zero-cost portfolio comparison
-        run: python averaging_down_portfolio.py
       - name: Run apples-to-apples exit comparison
         run: python comparable_exit_comparison.py
       - name: Upload results
         uses: actions/upload-artifact@v4
         with:
-          name: averaging-down-portfolio-results
+          name: comparable-exit-comparison-results
           path: |
-            bist100_2026_summary.csv
-            bist100_2026_trades.csv
-            bist100_2026_equity_curves.csv
             exit_comparison_summary.csv
             exit_comparison_trades.csv
             exit_comparison_equity_curves.csv
