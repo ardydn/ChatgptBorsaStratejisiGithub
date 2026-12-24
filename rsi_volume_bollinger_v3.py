@@ -76,7 +76,7 @@ RSI = rsi.to_numpy(float)
 def run(rule, hard_stop_pct, be_fraction=None, recovery=True):
     cash = [SLOT_INITIAL for _ in range(SLOT_COUNT)]
     positions, pending = {}, []
-    nav, trades = [], []
+    nav, trades, open_counts = [], [], []
     be_activations = 0
     ambiguous_bars = 0
     skipped_signals = 0
@@ -140,8 +140,11 @@ def run(rule, hard_stop_pct, be_fraction=None, recovery=True):
                 if t > p["entry_i"] and np.isfinite(RSI[t-1,j]) and RSI[t-1,j] >= 60:
                     target = op
             elif p["target_kind"] == "SMA":
+                # Causal exit: yesterday's completed close below yesterday's SMA20
+                # is known before today's open; never use today's close to fill today's open.
                 sma20_prev = float(C.iloc[:t,j].tail(20).mean()) if t >= 20 else np.nan
-                if t > p["entry_i"] and np.isfinite(sma20_prev) and cl < sma20_prev:
+                prev_close = Cn[t-1,j] if t > 0 else np.nan
+                if t > p["entry_i"] and np.isfinite(sma20_prev) and np.isfinite(prev_close) and prev_close < sma20_prev:
                     target = op
             target_hit = target is not None and np.isfinite(target) and hi >= target
             recovery_hit = recovery and p["recovery"] and hi >= entry
@@ -193,6 +196,7 @@ def run(rule, hard_stop_pct, be_fraction=None, recovery=True):
             j = p["j"]
             equity += p["qty"]*Cn[t,j]
         nav.append(equity)
+        open_counts.append(len(positions))
     for slot,p in positions.items():
         j=p["j"]; mark=Cn[-1,j]
         trades.append({"symbol":SYMBOLS[j],"entry_date":str(dates[p["entry_i"]].date()),
@@ -215,7 +219,7 @@ def run(rule, hard_stop_pct, be_fraction=None, recovery=True):
         "closed_trades":len(closed),"win_rate_pct":float((rets>0).mean()*100) if len(rets) else np.nan,
         "avg_trade_pct":float(rets.mean()) if len(rets) else np.nan,
         "avg_holding_sessions":float(np.mean([x["sessions"] for x in closed])) if closed else np.nan,
-        "avg_open_positions":float(np.mean([sum(1 for p in positions.values()) for _ in []])) if False else np.nan,
+        "avg_open_positions":float(np.mean(open_counts)),
         "be_activations":be_activations,"ambiguous_be_bars":ambiguous_bars,
         "hard_stop_exits":sum(x["exit_reason"] in ("HARD_STOP","TRAIL_OR_HARD_STOP") for x in closed),
         "recovery_exits":sum(x["exit_reason"]=="RECOVERY_LIMIT" for x in closed),
