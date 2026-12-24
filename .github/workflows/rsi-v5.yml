@@ -1,0 +1,38 @@
+name: RSI Volume Bollinger V5 Relative Volume Research
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rsi_volume_bollinger_v5.py"
+      - ".github/workflows/rsi-v5.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install borsapy==0.6.0 pandas numpy
+      - name: Run V5 relative volume study
+        run: python rsi_volume_bollinger_v5.py
+      - name: Upload research results
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsi-v5-research-results
+          path: |
+            rsi_volume_bollinger_v5_volume_grid.csv
+            rsi_volume_bollinger_v5_subperiods.csv
+            rsi_volume_bollinger_v5_trades.csv
+          if-no-files-found: error
