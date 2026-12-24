@@ -33,4 +33,5 @@ jobs:
             averaging_down_portfolio_summary.csv
             averaging_down_portfolio_trades.csv
             averaging_down_portfolio_subperiods.csv
+            averaging_down_corporate_actions_audit.csv
           if-no-files-found: error
