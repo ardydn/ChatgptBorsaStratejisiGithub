@@ -81,9 +81,14 @@ def run(add_levels, slot_count, budget_per_slot, label):
         pending = []
         free_slots = [k for k in range(slot_count) if k not in positions]
         used_symbols = {p["j"] for p in positions.values()}
-        for q,slot in zip(todays, free_slots):
+        for q in todays:
             j, px = q["j"], On[t,q["j"]]
-            if j in used_symbols or not np.isfinite(px) or px <= 0 or cash[slot] < TRANCHE:
+            if j in used_symbols or not np.isfinite(px) or px <= 0:
+                continue
+            if not free_slots:
+                break
+            slot = free_slots.pop(0)
+            if cash[slot] < TRANCHE:
                 continue
             cash[slot] -= TRANCHE
             entry_atr = q["atr"]
@@ -220,8 +225,7 @@ def run(add_levels, slot_count, budget_per_slot, label):
         "longest_closed_cycle_sessions":max([x["sessions"] for x in closed],default=0),
         "average_open_slots":float(np.mean(open_counts)),
         "average_deployed_capital":float(np.mean(invested_values)),
-        "open_symbols":";".join(SYMBOLS[next(iter([p["j"] for p in positions.values()])):][:0]) if False else
-            ";".join(SYMBOLS[p["j"]] for p in positions.values()),
+        "open_symbols":";".join(SYMBOLS[p["j"]] for p in positions.values()),
         "open_adds":";".join(str(p["adds_done"]) for p in positions.values()),
         "portfolio_model":"independent slots; each slot reserves its own add tranches; zero transaction costs"
     }
