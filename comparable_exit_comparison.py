@@ -76,7 +76,7 @@ def run(label, stop_pct):
             if len(pos)>=MAX_POSITIONS or s in [p["s"] for p in pos.values()]: continue
             px=O.at[d,s]
             if not np.isfinite(px) or px<=0: continue
-            equity=cash+sum(p["qty"]*C.at[d,p["s"]] for p in pos.values() if np.isfinite(C.at[d,p["s"]]))
+            equity=cash+sum(p["qty"]*O.at[d,p["s"]] for p in pos.values() if np.isfinite(O.at[d,p["s"]]))
             budget=min(cash,equity*POSITION_FRACTION)
             qty=np.floor(budget/px); spend=qty*px
             if qty<1: continue
