@@ -33,5 +33,4 @@ jobs:
             bist100_2026_summary.csv
             bist100_2026_trades.csv
             bist100_2026_equity_curves.csv
-            bist100_2026_equity_curves.csv
           if-no-files-found: error
