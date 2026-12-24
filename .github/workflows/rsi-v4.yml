@@ -1,0 +1,38 @@
+name: RSI Volume Bollinger V4 Dynamic ATR Research
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rsi_volume_bollinger_v4.py"
+      - ".github/workflows/rsi-v4.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install borsapy==0.6.0 pandas numpy
+      - name: Run V4 dynamic ATR and recovery study
+        run: python rsi_volume_bollinger_v4.py
+      - name: Upload research results
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsi-v4-research-results
+          path: |
+            rsi_volume_bollinger_v4_exit_grid.csv
+            rsi_volume_bollinger_v4_subperiods.csv
+            rsi_volume_bollinger_v4_trades.csv
+          if-no-files-found: error
