@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "sma_validation.py"
+      - "rsi_volume_bollinger.py"
       - ".github/workflows/sma-validation.yml"
 
 permissions:
@@ -27,6 +28,8 @@ jobs:
           pip install borsapy==0.6.0 pandas numpy
       - name: Run SMA validation
         run: python sma_validation.py
+      - name: Run RSI volume Bollinger research
+        run: python rsi_volume_bollinger.py
       - name: Upload results
         uses: actions/upload-artifact@v4
         with:
@@ -62,4 +65,7 @@ jobs:
             hybrid_vwma18_sma150_atr_chandelier_zero_cost.csv
             hybrid_vwma18_sma150_atr_chandelier_trades_zero_cost.csv
             hybrid_vwma18_sma150_atr_chandelier_subperiods_zero_cost.csv
+            rsi_volume_bollinger_results.csv
+            rsi_volume_bollinger_subperiods.csv
+            rsi_volume_bollinger_trades.csv
           if-no-files-found: error
