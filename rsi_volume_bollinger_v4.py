@@ -278,3 +278,5 @@ print(subdf.groupby(["rule","hard_stop_pct","recovery_limit"],dropna=False).agg(
     median_subperiod_sharpe=("sharpe","median"),
     worst_subperiod_dd=("max_drawdown_pct","min")
 ).sort_values(["median_subperiod_sharpe","median_subperiod_cagr"],ascending=False).to_string())
+
+# Trigger V4 workflow after workflow file creation.
