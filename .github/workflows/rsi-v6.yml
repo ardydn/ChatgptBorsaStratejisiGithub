@@ -1,0 +1,36 @@
+name: RSI Volume Bollinger V6 RSI Entry Sensitivity
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "rsi_volume_bollinger_v6.py"
+      - ".github/workflows/rsi-v6.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install borsapy==0.6.0 pandas numpy
+      - name: Run V6 RSI sensitivity
+        run: python rsi_volume_bollinger_v6.py
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsi-v6-research-results
+          path: |
+            rsi_volume_bollinger_v6_rsi_grid.csv
+            rsi_volume_bollinger_v6_subperiods.csv
+            rsi_volume_bollinger_v6_trades.csv
+          if-no-files-found: error
