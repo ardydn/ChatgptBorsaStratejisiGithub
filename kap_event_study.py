@@ -197,3 +197,5 @@ summary={
 }
 with open(f"{OUT}/summary.json","w",encoding="utf-8") as f: json.dump(summary,f,ensure_ascii=False,indent=2)
 print("SUMMARY",json.dumps(summary,ensure_ascii=False),flush=True)
+
+# Trigger run with corrected workflow expressions.
