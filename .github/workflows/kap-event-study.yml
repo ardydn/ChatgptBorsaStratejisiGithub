@@ -27,8 +27,8 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Fetch KAP disclosures and match trade events
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: python kap_event_study.py
       - name: Upload event-study results
         uses: actions/upload-artifact@v4
