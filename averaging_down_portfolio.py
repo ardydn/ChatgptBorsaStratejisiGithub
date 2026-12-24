@@ -60,6 +60,8 @@ for symbol in UNIVERSE:
         continue
     frames[symbol] = df
 
+missing_symbols = sorted(set(UNIVERSE) - set(frames))
+print("MISSING_SYMBOLS", missing_symbols, flush=True)
 if len(frames) < 90:
     raise RuntimeError(f"Only {len(frames)} symbols downloaded; refusing incomplete universe.")
 
@@ -148,9 +150,9 @@ def simulate(monthly_add, label):
                     p["invested"]+=add_spend
                     cash-=add_spend
                     p["added"]=True
-                p["add_fill"]=fill
-                p["add_date_i"]=i
-                add_today=True
+                    p["add_fill"]=fill
+                    p["add_date_i"]=i
+                    add_today=True
             avg=p["invested"]/p["qty"]
             exit_fill=None; reason=None
             if p["added"]:
@@ -213,7 +215,7 @@ def simulate(monthly_add, label):
     daily_twr = ((curve["equity"] - prev_equity - external_flow) / prev_equity).replace([np.inf,-np.inf],np.nan).fillna(0.0)
     twr_index = (1.0 + daily_twr).cumprod()
     twr_drawdown = twr_index / twr_index.cummax() - 1.0
-    summary={"scenario":label,"universe_symbols_downloaded":len(frames),
+    summary={"scenario":label,"universe_symbols_downloaded":len(frames),"missing_symbols":";".join(missing_symbols),
         "starting_capital":INITIAL_CAPITAL,"monthly_contribution":MONTHLY_CONTRIBUTION if monthly_add else 0,
         "total_contributed":contribution_total,"final_equity":final_equity,
         "net_profit_tl":profit,"return_on_total_contributions_pct":profit/contribution_total*100,
