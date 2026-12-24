@@ -271,3 +271,5 @@ pd.DataFrame(sub_rows).to_csv("rsi_volume_bollinger_v5_subperiods.csv",index=Fal
 pd.DataFrame(trade_rows).to_csv("rsi_volume_bollinger_v5_trades.csv",index=False)
 print("\\n=== V5 RELATIVE VOLUME STUDY ===")
 print(res.to_string(index=False))
+
+# Trigger V5 workflow after workflow registration.
