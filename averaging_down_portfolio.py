@@ -10,6 +10,7 @@ INITIAL_CAPITAL = 100000.0
 MONTHLY_CONTRIBUTION = 50000.0
 MAX_POSITIONS = 2
 STOP_LEVELS = [0.10, 0.15, 0.20]
+ATR_MULT = 3.0
 
 # BIST100 constituents for 2026 Q4 (Oct-Dec 2026).
 Q4 = """AEFES AGHOL AHGAZ AKBNK AKCNS AKFYE AKSA AKSEN ALARK ALBRK ALTNY ANHYT ANSGR ARCLK ASELS ASTOR AYGAZ BERA BIMAS BINHO BRSAN BRYAT BTCIM CANTE CCOLA CIMSA CVKMD CWENE DOAS DOHOL ECILC ECZYT EGEEN EGGUB EKGYO ENERY ENJSA ENKAI ENTRA EREGL EUREN FENER FROTO GARAN GLRMK GLYHO GRSEL GUBRF GWIND HALKB HEKTS ISCTR ISDMR ISMEN KARSN KATMR KCAER KCHOL KORDS KRDMD LMKDC MAVI MGROS MPARK OBAMS ODAS OTKAR OYAKC PAHOL PETKM PGSUS RGYAS RYSAS SAHOL SASA SISE SNGYO SOKM TABGD TAVHL TCELL TCKRC THYAO TKFEN TOASO TRALT TRENJ TRGYO TRMET TSKB TTKOM TTRAK TUKAS TUPRS TURSG ULKER VAKBN VESTL YKBNK ZOREN""".split()
@@ -87,6 +88,13 @@ for s in symbols:
     RSI[s]=r
     VMA[s]=V[s].rolling(20,min_periods=20).mean()
 RSI=pd.DataFrame(RSI,index=dates); VMA=pd.DataFrame(VMA,index=dates)
+# Wilder ATR(14), calculated using only data available through each session.
+TR = pd.DataFrame(index=dates, columns=symbols, dtype=float)
+for s in symbols:
+    prev_close = C[s].shift(1)
+    TR[s] = pd.concat([(H[s]-L[s]).abs(), (H[s]-prev_close).abs(), (L[s]-prev_close).abs()], axis=1).max(axis=1)
+ATR = TR.apply(lambda col: wilder(col, 14))
+
 TURNOVER=(C*V).rolling(20,min_periods=20).mean()
 
 # Entry: RSI14 crosses up through 30, signal candle green, volume above 20-day average.
