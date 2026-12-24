@@ -13,6 +13,7 @@ ATR_LEN, ATR_MULT, HARD_STOP = 14, 3.0, 0.10
 SLOT_COUNTS = [1, 2]
 
 frames = {}
+action_rows = []
 for symbol in SYMBOLS:
     print("Downloading", symbol, flush=True)
     df = bp.Ticker(symbol).history(start="2008-01-01", end=END, interval="1d", actions=True)
@@ -28,6 +29,28 @@ for symbol in SYMBOLS:
         if col not in df.columns:
             raise RuntimeError(f"{symbol}: missing {col}")
     frames[symbol] = df
+    # Audit all provider-supplied corporate actions; do not silently ignore them.
+    for col, action_type in [("dividends","cash_dividend"),("stock splits","bonus_split")]:
+        if col in df.columns:
+            for action_date, value in df[col].items():
+                value = pd.to_numeric(value, errors="coerce")
+                if pd.notna(value) and value != 0:
+                    action_rows.append({"symbol":symbol,"date":str(pd.Timestamp(action_date).date()),
+                                        "type":action_type,"value":float(value),
+                                        "rights_issue_pct":0.0})
+    try:
+        cap = bp.Ticker(symbol).splits
+        if cap is not None and not cap.empty:
+            for action_date, row in cap.iterrows():
+                rights = float(row.get("RightsIssue",0) or 0)
+                bonus_cap = float(row.get("BonusFromCapital",0) or 0)
+                bonus_div = float(row.get("BonusFromDividend",0) or 0)
+                if rights or bonus_cap or bonus_div:
+                    action_rows.append({"symbol":symbol,"date":str(pd.Timestamp(action_date).date()),
+                                        "type":"capital_increase","value":bonus_cap+bonus_div,
+                                        "rights_issue_pct":rights})
+    except Exception as exc:
+        print(f"ACTION_AUDIT_WARNING {symbol}: {exc}", flush=True)
 
 dates = frames[SYMBOLS[0]].index
 for sym in SYMBOLS[1:]:
